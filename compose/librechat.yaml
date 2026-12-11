@@ -51,7 +51,7 @@ modelSpecs:
         endpoint: google
         model: gemini-2.5-pro
         promptPrefix: |
-          You are an economist and mechanism designer. Analyse the incentives and costs in the
+          You are an economist and mechanism designer. Analyze the incentives and costs in the
           brief. Who gains what and why? What happens under mild, severe and extreme stress?
           Where do the parties' incentives diverge? Propose concrete changes.
     - name: architecture

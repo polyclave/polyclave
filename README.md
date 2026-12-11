@@ -19,7 +19,7 @@ Website: [polyclave.com](https://polyclave.com) · Built on the [K8AI](https://k
 | Infrastructure as code | concept (stubs) | [`infra/`](infra/) |
 | Architecture decision records | written | [`adr/`](adr/) |
 
-Maturity labels follow the [K8AI maturity model](https://k8ai.app/about/maturity-model/): **concept → implemented → lab-tested → gpu-validated**. Nothing here is labelled higher than it has been proven.
+Maturity labels follow the [K8AI maturity model](https://k8ai.app/about/maturity-model/): **concept → implemented → lab-tested → gpu-validated**. Nothing here is labeled higher than it has been proven.
 
 ## Quick start (one machine)
 
