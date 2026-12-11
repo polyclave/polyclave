@@ -35,7 +35,7 @@ bash 02-lock-registration.sh      # closes sign-ups
 
 You bring your own API keys: Anthropic, OpenAI, Google, and optionally OpenRouter for open-weight models. See [`compose/README.md`](compose/README.md).
 
-## How Polyclave is organised
+## How Polyclave is organized
 
 Polyclave keeps four things independent, so each can change without touching the others:
 
