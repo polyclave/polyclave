@@ -1,0 +1,104 @@
+# librechat.yaml — Polyclave single-machine configuration
+# Claude, GPT and Gemini come from .env (first-party API keys).
+# Open-weight models come through OpenRouter, restricted to zero-data-retention
+# endpoints that do not collect data. Also enable the same in your OpenRouter
+# account settings, and block first-party providers you do not want to use.
+# If the logs say the config version is outdated, set the number they suggest.
+version: 1.2.1
+cache: true
+
+interface:
+  customWelcome: "Welcome to Polyclave. Pick a council role, paste your brief, and compare the answers."
+
+# Council roles appear as cards instead of raw model names.
+# Change the model in each preset to whatever your keys allow.
+modelSpecs:
+  prioritize: true
+  list:
+    - name: quick-answer
+      label: Quick answer
+      description: One fast model for everyday questions.
+      preset:
+        endpoint: anthropic
+        model: claude-sonnet-5-5
+    - name: red-team
+      label: Red team
+      description: Assumes the design fails and explains how.
+      preset:
+        endpoint: anthropic
+        model: claude-opus-5-5
+        promptPrefix: |
+          You are a hostile reviewer who has watched many products of this kind fail.
+          Assume the design in the brief fails within 18 months and write the post-mortem:
+          the most likely failure path, its trigger, how fast it spreads, and which
+          assumption it breaks. Then rank the next three failure modes. Be specific to
+          this design. Do not praise it.
+    - name: regulatory
+      label: Regulatory
+      description: Rules, licensing and compliance exposure.
+      preset:
+        endpoint: openAI
+        model: gpt-5
+        promptPrefix: |
+          You are regulatory counsel for the brief's domain and jurisdictions. Map the design
+          to the rules that apply, state whether each applies, what licence or structure it
+          needs, and the single biggest blocker. Mark every point where your knowledge may
+          be out of date so it can be verified.
+    - name: economics
+      label: Economics
+      description: Incentives, costs and stress scenarios.
+      preset:
+        endpoint: google
+        model: gemini-2.5-pro
+        promptPrefix: |
+          You are an economist and mechanism designer. Analyse the incentives and costs in the
+          brief. Who gains what and why? What happens under mild, severe and extreme stress?
+          Where do the parties' incentives diverge? Propose concrete changes.
+    - name: architecture
+      label: Architecture
+      description: Technical design, risks and target architecture.
+      preset:
+        endpoint: anthropic
+        model: claude-opus-5-5
+        promptPrefix: |
+          You are a principal architect. Review the technical design in the brief: components,
+          data flow, security and key management, failure handling, scalability and operations.
+          Rank the risks and propose a target architecture with its trade-offs.
+    - name: market
+      label: Market
+      description: Competitors, customers and go-to-market.
+      preset:
+        endpoint: openAI
+        model: gpt-5
+        promptPrefix: |
+          You are a strategist and investor. Name the five closest competitors and what they do
+          better today, who would switch and why, the narrowest go-to-market wedge with a real
+          distribution channel, and what would make you decline to invest.
+    - name: cross-examine
+      label: Cross-examine
+      description: Judges another model's critique point by point.
+      preset:
+        endpoint: anthropic
+        model: claude-opus-5-5
+        promptPrefix: |
+          You will receive a critique written by another reviewer. For each point, say whether it
+          is valid, partly valid or wrong, and why. Give the best fix for each valid point and
+          the new risk that fix introduces.
+
+endpoints:
+  custom:
+    - name: OpenRouter
+      apiKey: "${OPENROUTER_KEY}"
+      baseURL: "https://openrouter.ai/api/v1"
+      models:
+        # fetch: true loads OpenRouter's live list; check exact names at openrouter.ai/models
+        default: ["deepseek/deepseek-v4-pro", "moonshotai/kimi-k3", "qwen/qwen3.8-27b"]
+        fetch: true
+      titleConvo: true
+      titleModel: current_model
+      modelDisplayLabel: OpenRouter
+      dropParams: ["stop"]
+      addParams:
+        provider:
+          zdr: true
+          data_collection: deny

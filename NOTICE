@@ -1,0 +1,13 @@
+Polyclave
+Copyright 2026 Raj Mars Marni and Polyclave contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product configures and deploys third-party software that is downloaded
+at install time and is not redistributed in this repository:
+
+- LibreChat (https://github.com/danny-avila/LibreChat)
+  Copyright (c) LibreChat contributors. Licensed under the MIT License.
+
+Polyclave is not affiliated with or endorsed by the LibreChat project.
+"LibreChat" is used here only to identify that software.
