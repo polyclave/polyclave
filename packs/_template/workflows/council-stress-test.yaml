@@ -1,0 +1,19 @@
+# council-stress-test.yaml — the Council workflow
+name: council-stress-test
+description: Several models answer one brief in roles, cross-examine, and produce a decision record.
+steps:
+  - deliberate:
+      roles: pack.roles
+      models: pack.models.allow
+      mode: independent
+  - deliberate:
+      mode: cross-examine
+      rounds: 2
+  - evaluate:
+      rubric: pack.rubrics.risk-coverage
+  - produce:
+      template: synthesis-report
+  - approve:
+      by: owner
+  - remember:
+      store: decisions/

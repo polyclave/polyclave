@@ -1,0 +1,7 @@
+# Mounts Polyclave's librechat.yaml into the LibreChat api container.
+services:
+  api:
+    volumes:
+      - type: bind
+        source: ./librechat.yaml
+        target: /app/librechat.yaml

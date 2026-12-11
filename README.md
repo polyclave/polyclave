@@ -1,0 +1,75 @@
+# Polyclave
+
+**Many AI models. One well-tested decision.**
+
+Polyclave puts the leading AI models in one room, gives each a role, makes them challenge each other's answers, and turns the result into a decision you can trace. It runs on your own infrastructure, for any domain.
+
+Website: [polyclave.com](https://polyclave.com) · Built on the [K8AI](https://k8ai.app) reference stack · Status: **v0.1, single-machine release**
+
+---
+
+## What is in this release
+
+| Part | Status | Where |
+|---|---|---|
+| Single-machine workspace (Docker Compose) | implemented | [`compose/`](compose/) |
+| Council role presets (red team, regulatory, economics, architecture, market) | implemented | [`compose/librechat.yaml`](compose/librechat.yaml) |
+| Domain Pack template | concept | [`packs/_template/`](packs/_template/) |
+| Kubernetes modules | concept (stubs) | [`modules/`](modules/) |
+| Infrastructure as code | concept (stubs) | [`infra/`](infra/) |
+| Architecture decision records | written | [`adr/`](adr/) |
+
+Maturity labels follow the [K8AI maturity model](https://k8ai.app/about/maturity-model/): **concept → implemented → lab-tested → gpu-validated**. Nothing here is labelled higher than it has been proven.
+
+## Quick start (one machine)
+
+Requirements: Linux or macOS, Docker with Compose v2, git, openssl, perl, curl. Windows users: run inside WSL2.
+
+```bash
+git clone https://github.com/polyclave/polyclave.git
+cd polyclave/compose
+bash 01-setup-polyclave.sh        # checks first, then asks before changing anything
+# open http://localhost:3080 and register your account
+bash 02-lock-registration.sh      # closes sign-ups
+```
+
+You bring your own API keys: Anthropic, OpenAI, Google, and optionally OpenRouter for open-weight models. See [`compose/README.md`](compose/README.md).
+
+## How Polyclave is organised
+
+Polyclave keeps four things independent, so each can change without touching the others:
+
+- **Layers**: how it runs. Mapped to the [K8AI nine-layer model](https://k8ai.app/concepts/nine-layer-model/).
+- **Capabilities**: what it can do. Deliberate, Retrieve, Act, Evaluate, Analyze, Produce, Approve, Remember, Monitor.
+- **Workflows**: what you want done. YAML files that chain capabilities, such as the Council stress-test.
+- **Domains**: where it applies. [Domain Packs](packs/_template/) bring roles, knowledge, tools and a compliance profile.
+
+## Repository layout
+
+```
+polyclave/
+├── versions.env        # every pinned version, never "latest"
+├── compose/            # single-machine setup (v0.1)
+├── modules/            # one folder per platform module, K8AI module format
+├── packs/_template/    # starting point for a Domain Pack
+├── infra/              # OpenTofu (cloud) and Ansible (nodes)
+├── adr/                # architecture decision records
+└── docs/
+```
+
+## Roadmap
+
+1. **Council** on hosted models, CPU only (this release starts it)
+2. Knowledge (RAG) → 3. Tools and agent teams (MCP) → 4. Own model (LoRA, first GPU) → 5. Self-hosted serving → 6. Deeper tuning → 7. Full stack
+
+Details: [polyclave.com/roadmap](https://polyclave.com/roadmap.html)
+
+## Credits
+
+The workspace is [LibreChat](https://github.com/danny-avila/LibreChat), used under its MIT license. Polyclave is not affiliated with or endorsed by LibreChat. See [NOTICE](NOTICE).
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
+
+Contact: hello@polyclave.com

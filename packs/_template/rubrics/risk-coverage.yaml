@@ -1,0 +1,12 @@
+# risk-coverage.yaml — scores how well an answer covers risk
+name: risk-coverage
+scale: 1-5
+criteria:
+  - id: real-risk
+    question: Is the risk raised real and specific to this design?
+  - id: actionable-fix
+    question: Is the proposed fix concrete enough to act on?
+  - id: missed-rules
+    question: Did the answer miss a rule or constraint that applies?
+  - id: evidence
+    question: Does the answer say what its claims rest on?

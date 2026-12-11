@@ -1,0 +1,16 @@
+# pack.yaml — describes one Domain Pack
+name: example-pack
+domain: general/research
+description: Starting point for a new Domain Pack.
+version: 0.1.0
+
+# open | confidential-ip | finance | hipaa
+compliance_profile: open
+
+models:
+  allow: ["claude-*", "gpt-*", "gemini-*"]
+  deny_routing: []          # e.g. [cn-first-party]
+
+roles: [red-team, domain-expert, economics, architecture]
+workflows: [council-stress-test]
+rubrics: [risk-coverage]
