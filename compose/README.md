@@ -14,7 +14,7 @@ The quickest way to run Polyclave: LibreChat with Polyclave branding and council
 
 | File | Header | What it does |
 |---|---|---|
-| `01-setup-polyclave.sh` | CHANGES MACHINE | Clones LibreChat at the version pinned in `../versions.env`, writes `.env` with your keys and generated secrets, starts the containers |
+| `01-setup-polyclave.sh` | CHANGES MACHINE | Clones LibreChat at the version pinned in `../versions.lock`, writes `.env` with your keys and generated secrets, starts the containers |
 | `02-lock-registration.sh` | CHANGES MACHINE | Closes sign-ups after you register |
 | `lab.sh` | mixed | `status` and `logs` are read-only; `start`, `stop`, `reload`, `update` change things and ask first |
 | `librechat.yaml` | config | Branding, council role cards, OpenRouter with zero-data-retention routing |

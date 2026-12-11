@@ -16,7 +16,8 @@ Website: [polyclave.com](https://polyclave.com) · Built on the [K8AI](https://k
 | Council role presets (red team, regulatory, economics, architecture, market) | implemented | [`compose/librechat.yaml`](compose/librechat.yaml) |
 | Domain Pack template | concept | [`packs/_template/`](packs/_template/) |
 | Kubernetes modules | concept (stubs) | [`modules/`](modules/) |
-| Infrastructure as code | concept (stubs) | [`infra/`](infra/) |
+| Kubernetes cluster on DigitalOcean (v0.2, Phase 1) | implemented | [`docs/deploy-do.md`](docs/deploy-do.md), [`infra/tofu/do/`](infra/tofu/do/), [`scripts/do/`](scripts/do/) |
+| Infrastructure for AWS | concept (stub) | [`infra/tofu/aws/`](infra/tofu/aws/) |
 | Architecture decision records | written | [`adr/`](adr/) |
 
 Maturity labels follow the [K8AI maturity model](https://k8ai.app/about/maturity-model/): **concept → implemented → lab-tested → gpu-validated**. Nothing here is labeled higher than it has been proven.
@@ -35,6 +36,10 @@ bash 02-lock-registration.sh      # closes sign-ups
 
 You bring your own API keys: Anthropic, OpenAI, Google, and optionally OpenRouter for open-weight models. See [`compose/README.md`](compose/README.md).
 
+## Deploy on Kubernetes (DigitalOcean)
+
+The v0.2 platform is built phase by phase. Phase 1, the cluster, is ready: follow [`docs/deploy-do.md`](docs/deploy-do.md) from a fresh clone. You bring a DigitalOcean account, an API token and a Spaces key; the check script confirms them before anything is created.
+
 ## How Polyclave is organized
 
 Polyclave keeps four things independent, so each can change without touching the others:
@@ -48,11 +53,12 @@ Polyclave keeps four things independent, so each can change without touching the
 
 ```
 polyclave/
-├── versions.env        # every pinned version, never "latest"
+├── versions.lock       # every pinned version, never "latest"
 ├── compose/            # single-machine setup (v0.1)
 ├── modules/            # one folder per platform module, K8AI module format
 ├── packs/_template/    # starting point for a Domain Pack
 ├── infra/              # OpenTofu (cloud) and Ansible (nodes)
+├── scripts/            # run scripts, one folder per cloud
 ├── adr/                # architecture decision records
 └── docs/
 ```

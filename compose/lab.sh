@@ -5,7 +5,7 @@
 #   bash lab.sh start    [CHANGES]   start containers
 #   bash lab.sh stop     [CHANGES]   stop containers, data kept
 #   bash lab.sh reload   [CHANGES]   copy librechat.yaml from this folder and restart the api
-#   bash lab.sh update   [CHANGES]   switch to the LIBRECHAT_REF in versions.env, pull images, restart
+#   bash lab.sh update   [CHANGES]   switch to the LIBRECHAT_REF in versions.lock, pull images, restart
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -31,7 +31,7 @@ case "${1:-status}" in
     docker compose restart api && wait_up ;;
   update)
     # shellcheck disable=SC1091
-    . "$REPO_DIR/versions.env"
+    . "$REPO_DIR/versions.lock"
     confirm "This switches LibreChat to $LIBRECHAT_REF, pulls images and recreates containers."
     git fetch --depth 1 origin tag "$LIBRECHAT_REF" && git checkout -q "$LIBRECHAT_REF"
     docker compose pull && docker compose up -d && wait_up ;;
