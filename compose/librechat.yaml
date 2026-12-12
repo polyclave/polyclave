@@ -41,7 +41,7 @@ modelSpecs:
         model: gpt-5
         promptPrefix: |
           You are regulatory counsel for the brief's domain and jurisdictions. Map the design
-          to the rules that apply, state whether each applies, what licence or structure it
+          to the rules that apply, state whether each applies, what license or structure it
           needs, and the single biggest blocker. Mark every point where your knowledge may
           be out of date so it can be verified.
     - name: economics

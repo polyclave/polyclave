@@ -2,7 +2,7 @@
 # 01-setup-polyclave.sh  [CHANGES MACHINE]
 # Installs the Polyclave single-machine workspace (LibreChat + council role presets) with Docker Compose.
 # Linux or macOS; on Windows run it inside WSL2.
-# Reads pinned versions from ../versions.env. Lists every change and asks first; AUTO_APPROVE=1 skips.
+# Reads pinned versions from ../versions.lock. Lists every change and asks first; AUTO_APPROVE=1 skips.
 # Safe to re-run: the existing clone, .env and generated secrets are kept.
 set -euo pipefail
 
@@ -21,15 +21,15 @@ ask_secret() { local v; read -r -s -p "$1 (Enter to skip): " v; echo >&2; printf
 
 # ------------------------------------------------------------------ read-only checks
 say "Checking prerequisites (read-only)"
-[ -f "$REPO_DIR/versions.env" ] || die "versions.env not found in $REPO_DIR"
+[ -f "$REPO_DIR/versions.lock" ] || die "versions.lock not found in $REPO_DIR"
 # shellcheck disable=SC1091
-. "$REPO_DIR/versions.env"
-[ -n "${LIBRECHAT_REF:-}" ] || die "LIBRECHAT_REF is not set in versions.env"
+. "$REPO_DIR/versions.lock"
+[ -n "${LIBRECHAT_REF:-}" ] || die "LIBRECHAT_REF is not set in versions.lock"
 for c in git docker openssl perl curl; do command -v "$c" >/dev/null || die "$c not found"; done
 docker compose version >/dev/null 2>&1 || die "Docker Compose v2 not found"
 docker info >/dev/null 2>&1 || die "Docker is not running; start it first"
 for f in librechat.yaml docker-compose.override.yml; do [ -f "$SCRIPT_DIR/$f" ] || die "$f must be next to this script"; done
-echo "LibreChat version : $LIBRECHAT_REF (from versions.env)"
+echo "LibreChat version : $LIBRECHAT_REF (from versions.lock)"
 echo "Install folder    : $APP_DIR $( [ -d "$APP_DIR/.git" ] && echo '(exists, kept)' || echo '(new)')"
 
 cat <<EOF

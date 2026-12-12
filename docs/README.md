@@ -1,3 +1,8 @@
 # Documentation
 
 The full documentation lives at [polyclave.com](https://polyclave.com). Platform overview, capabilities, workflows, domains, models, architecture, infrastructure, roadmap, trust and security.
+
+In this repo:
+
+- [Deploy on DigitalOcean](deploy-do.md): Phase 1 of v0.2, step by step from a fresh clone
+- [Release checklist](release-checklist.md): the fresh-clone test every phase passes before it is tagged
