@@ -17,6 +17,7 @@ Website: [polyclave.com](https://polyclave.com) · Built on the [K8AI](https://k
 | Domain Pack template | concept | [`packs/_template/`](packs/_template/) |
 | Kubernetes modules | concept (stubs) | [`modules/`](modules/) |
 | Kubernetes cluster on DigitalOcean (v0.2, Phase 1) | implemented | [`docs/deploy-do.md`](docs/deploy-do.md), [`infra/tofu/do/`](infra/tofu/do/), [`scripts/do/`](scripts/do/) |
+| Admin server (tools, keys, SSH from anywhere) | implemented | [`scripts/admin/`](scripts/admin/) |
 | Infrastructure for AWS | concept (stub) | [`infra/tofu/aws/`](infra/tofu/aws/) |
 | Architecture decision records | written | [`adr/`](adr/) |
 
