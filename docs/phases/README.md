@@ -1,0 +1,9 @@
+# Phase write-ups
+
+One write-up per phase of the v0.2 platform, added when the phase passes its exit test: what was built and why, diagrams, resources, decisions, the problems met and how they were fixed, the evidence, and the cost.
+
+| Phase | Release | Write-up |
+| --- | --- | --- |
+| 1 | v0.2.0 | [Kubernetes cluster on DigitalOcean](phase-1-cluster.md) |
+
+How to deploy each phase yourself: [`docs/deploy-do.md`](../deploy-do.md).
