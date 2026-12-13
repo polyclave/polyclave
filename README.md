@@ -16,7 +16,8 @@ Website: [polyclave.com](https://polyclave.com) · Built on the [K8AI](https://k
 | Council role presets (red team, regulatory, economics, architecture, market) | implemented | [`compose/librechat.yaml`](compose/librechat.yaml) |
 | Domain Pack template | concept | [`packs/_template/`](packs/_template/) |
 | Kubernetes modules | concept (stubs) | [`modules/`](modules/) |
-| Kubernetes cluster on DigitalOcean (v0.2, Phase 1) | implemented | [`docs/deploy-do.md`](docs/deploy-do.md), [`infra/tofu/do/`](infra/tofu/do/), [`scripts/do/`](scripts/do/) |
+| Kubernetes cluster on DigitalOcean (v0.2, Phase 1) | lab-tested | [`docs/deploy-do.md`](docs/deploy-do.md), [`infra/tofu/do/`](infra/tofu/do/), [`scripts/do/`](scripts/do/) |
+| GitOps and HTTPS (v0.2, Phase 2): Argo CD, Envoy Gateway, cert-manager, external-dns | implemented | [`platform/`](platform/), [`mirror/`](mirror/) |
 | Admin server (tools, keys, SSH from anywhere) | implemented | [`scripts/admin/`](scripts/admin/) |
 | Infrastructure for AWS | concept (stub) | [`infra/tofu/aws/`](infra/tofu/aws/) |
 | Architecture decision records | written | [`adr/`](adr/) |
