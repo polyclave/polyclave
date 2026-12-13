@@ -5,5 +5,6 @@ One write-up per phase of the v0.2 platform, added when the phase passes its exi
 | Phase | Release | Write-up |
 | --- | --- | --- |
 | 1 | v0.2.0 | [Kubernetes cluster on DigitalOcean](phase-1-cluster.md) |
+| 2 | v0.2.1 | [GitOps and HTTPS](phase-2-gitops.md) |
 
 How to deploy each phase yourself: [`docs/deploy-do.md`](../deploy-do.md).

@@ -93,4 +93,4 @@ Rebuild from a fresh clone with [`docs/deploy-do.md`](../deploy-do.md), steps 1 
 
 ## Next
 
-Phase 2: Argo CD, HTTPS through the Gateway API, and the first mirrored charts.
+[Phase 2](phase-2-gitops.md): Argo CD, HTTPS through the Gateway API, and the first mirrored charts.
