@@ -18,6 +18,7 @@ Website: [polyclave.com](https://polyclave.com) · Built on the [K8AI](https://k
 | Kubernetes modules | concept (stubs) | [`modules/`](modules/) |
 | Kubernetes cluster on DigitalOcean (v0.2, Phase 1) | lab-tested | [`docs/deploy-do.md`](docs/deploy-do.md), [`infra/tofu/do/`](infra/tofu/do/), [`scripts/do/`](scripts/do/) |
 | GitOps and HTTPS (v0.2, Phase 2): Argo CD, Envoy Gateway, cert-manager, external-dns | lab-tested | [`platform/`](platform/), [`mirror/`](mirror/) |
+| Secrets and sign-in (v0.2, Phase 3): SOPS, Keycloak with passkeys for admins, sign-in rate limits, Argo CD sign-in, cluster console (Headlamp) | implemented | [`platform/charts/identity/`](platform/charts/identity/), [`platform/secrets/`](platform/secrets/), [admin handbook](docs/admin/README.md) |
 | Admin server (tools, keys, SSH from anywhere) | implemented | [`scripts/admin/`](scripts/admin/) |
 | Infrastructure for AWS | concept (stub) | [`infra/tofu/aws/`](infra/tofu/aws/) |
 | Architecture decision records | written | [`adr/`](adr/) |
