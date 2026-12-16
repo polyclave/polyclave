@@ -1,0 +1,9 @@
+# The council's seats, roles, clerk and limits (files/council.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: council-config
+  namespace: {{ .Release.Namespace }}
+data:
+  council.yaml: |
+{{ .Files.Get "files/council.yaml" | indent 4 }}

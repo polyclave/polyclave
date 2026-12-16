@@ -1,0 +1,6 @@
+apiVersion: v2
+name: polyclave-council
+description: The council service, one brief to every seat with a clerk's summary and a decision record (apps/council). Internal only.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

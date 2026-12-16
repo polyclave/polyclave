@@ -22,6 +22,7 @@ Website: [polyclave.com](https://polyclave.com) · Built on the [K8AI](https://k
 | Public pages (v0.2.3): About page at `app.<domain>`, Polyclave theme on the sign-in, Argo CD and not-found pages | implemented | [`platform/charts/hello/`](platform/charts/hello/) |
 | Model gateway (v0.2, Phase 4): LiteLLM, seven council seats and a clerk on DigitalOcean inference and Gemini, per-app keys, monthly budget | implemented | [`platform/charts/models/`](platform/charts/models/), [ADR 0014](adr/0014-model-gateway.md) |
 | Research workspace (v0.2, Phase 5): LibreChat at `chat.<domain>`, Keycloak-only sign-in for the role `workspace-user`, the gateway as its only model endpoint, managed MongoDB | implemented | [`platform/values/librechat.yaml`](platform/values/librechat.yaml), [`platform/charts/workspace/`](platform/charts/workspace/), [ADR 0015](adr/0015-workspace.md) |
+| Council service (v0.2, Phase 5): one brief to all seven seats in their roles, the clerk's summary, decision records; internal only; provider data terms recorded | implemented | [`apps/council/`](apps/council/), [`platform/charts/council/`](platform/charts/council/), [ADR 0016](adr/0016-provider-data-terms.md), [ADR 0017](adr/0017-council-service.md) |
 | Admin server (tools, keys, SSH from anywhere) | implemented | [`scripts/admin/`](scripts/admin/) |
 | Infrastructure for AWS | concept (stub) | [`infra/tofu/aws/`](infra/tofu/aws/) |
 | Architecture decision records | written | [`adr/`](adr/) |
@@ -61,6 +62,9 @@ Polyclave keeps four things independent, so each can change without touching the
 polyclave/
 ├── versions.lock       # every pinned version, never "latest"
 ├── compose/            # single-machine setup (v0.1)
+├── apps/council/       # our own council service (tests, image built by CI)
+├── platform/           # what Argo CD installs: app of apps, charts, values, encrypted secrets
+├── mirror/             # every image the platform runs, copied to our registry
 ├── modules/            # one folder per platform module, K8AI module format
 ├── packs/_template/    # starting point for a Domain Pack
 ├── infra/              # OpenTofu (cloud) and Ansible (nodes)
