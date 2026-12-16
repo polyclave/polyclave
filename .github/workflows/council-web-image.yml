@@ -1,0 +1,50 @@
+name: council-web-image
+# Tests the council front end, builds its image, and publishes ghcr.io/polyclave/council-web:<VERSION>
+# when that version is not published yet. A published version is never overwritten: bump
+# apps/council-web/VERSION to publish a change. Pull requests only test and build.
+on:
+  push:
+    paths:
+      - apps/council-web/**
+      - .github/workflows/council-web-image.yml
+  pull_request:
+    paths:
+      - apps/council-web/**
+      - .github/workflows/council-web-image.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  council-web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/council-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: tests
+        run: |
+          pip install --quiet --require-hashes --no-deps -r requirements.txt
+          pip install --quiet pytest==9.2.0
+          python -m pytest -q tests
+      - name: build
+        run: |
+          VERSION="$(cat VERSION)"
+          echo "IMAGE=ghcr.io/polyclave/council-web:$VERSION" >> "$GITHUB_ENV"
+          docker build --pull --build-arg VERSION="$VERSION" -t "ghcr.io/polyclave/council-web:$VERSION" .
+      - name: publish (new versions only, not from pull requests)
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
+            echo "::notice::$IMAGE is already published and is never overwritten. Bump apps/council-web/VERSION to publish a change."
+          else
+            docker push "$IMAGE"
+            echo "::notice::published $IMAGE"
+          fi

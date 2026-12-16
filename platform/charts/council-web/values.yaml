@@ -1,0 +1,35 @@
+# The council front end (apps/council-web) at council.<domain>: convene the council, read its
+# decision records. Phase 6.1, ADR 0018.
+# Set by the app of apps (platform/apps): cloud and domain.
+cloud: do
+domain: polyclave.com
+
+host: council                    # the front end is at council.<domain>
+
+# Built from apps/council-web by .github/workflows/council-web-image.yml; the tag is apps/council-web/VERSION.
+image: ghcr.io/polyclave/council-web:0.1.0
+
+# Who may sign in (Keycloak realm role) and for how long a sign-in lasts.
+requiredRole: workspace-user
+sessionHours: 8
+
+# The council service inside the cluster (platform/charts/council).
+councilUrl: http://council.council.svc:8000
+
+# Secrets come from council-web-env (scripts/do/61-write-secrets.sh): OIDC_CLIENT_SECRET (the
+# Keycloak client council-web), SESSION_SECRET (signs the session cookie) and COUNCIL_API_KEY.
+
+# Longest a request may run: a council run streams for up to several minutes.
+requestTimeout: 900s
+
+# Requests per minute per visitor IP, at the Gateway.
+rateLimits:
+  signInPerMinute: 20            # /login and /callback
+  allPerMinute: 600              # everything else
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 384Mi

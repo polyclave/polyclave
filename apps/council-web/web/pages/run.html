@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="__THEME__/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="__THEME__/polyclave.css">
+<link rel="stylesheet" href="/static/app.css">
+<title>Council in session · Polyclave</title>
+<script src="/static/app.js" defer></script>
+<script src="/static/run.js" defer></script>
+</head>
+<body class="dark">
+<header class="top">
+  <div class="bar">
+    <a class="brand" href="/"><img src="__THEME__/logo.svg" alt="">Polyclave</a>
+    <nav class="nav" aria-label="Main">
+      <a href="/" data-nav="records">Records</a>
+      <a href="/#brief" data-nav="new">New brief</a>
+      <div class="who">
+        <button type="button" id="who" aria-haspopup="true" aria-expanded="false" aria-label="Account">·</button>
+        <div class="menu" id="who-menu" hidden><div id="who-name"></div><a href="/logout">Sign out</a></div>
+      </div>
+    </nav>
+  </div>
+</header>
+<div class="session-head">
+  <div class="grow">
+    <div class="eyebrow" id="clock">CONVENING</div>
+    <h1 id="brief-title" class="mt10"></h1>
+  </div>
+  <div class="row">
+    <span class="pill green">General council · <span id="seat-count">7</span> seats</span>
+    <button class="btn ghost" type="button" id="stop">Stop</button>
+  </div>
+</div>
+<main class="stage">
+  <section class="left" aria-label="The chamber">
+    <div class="chamber" id="chamber">
+      <div class="clerk" id="clerk"><div class="ring"><span class="core"></span></div><div class="label">Clerk</div><div class="sub" id="clerk-sub">waiting for the seats</div></div>
+    </div>
+    <article class="answer" id="answer" hidden aria-live="polite">
+      <header><h2><span class="dot big" id="answer-dot"></span><span id="answer-role"></span></h2><span class="meta" id="answer-meta"></span></header>
+      <div class="md" id="answer-text"></div>
+    </article>
+    <div class="err" id="error" hidden></div>
+    <form class="followup" id="followup" hidden>
+      <label class="field">Follow-up for the council<textarea id="followup-text" rows="2" maxlength="20000" required></textarea></label>
+      <button class="btn primary" type="submit">Send to the council</button>
+    </form>
+  </section>
+  <aside class="aside" aria-label="The clerk's summary">
+    <div class="eyebrow green" id="clerk-state">CLERK'S SUMMARY · WAITING</div>
+    <div class="strip" id="strip"></div>
+    <div class="note" id="tally"></div>
+    <h2 class="verdict" id="verdict" hidden></h2>
+    <div class="skeleton" id="skeleton"><i class="w92"></i><i class="w78"></i><i class="w85"></i></div>
+    <div class="md" id="summary" hidden></div>
+    <p class="note" id="hint">Pick any seat to read its answer as it arrives. The clerk sums up once every seat has answered.</p>
+    <div class="foot"><div class="spread"><span>Cost</span><span class="mono" id="cost">$0.0000</span></div>
+      <div class="spread"><span>Record</span><a id="record-link" href="#" hidden>open the record</a><span id="record-wait">kept when the run ends</span></div></div>
+  </aside>
+</main>
+</body>
+</html>

@@ -23,6 +23,7 @@ Website: [polyclave.com](https://polyclave.com) · Built on the [K8AI](https://k
 | Model gateway (v0.2, Phase 4): LiteLLM, seven council seats and a clerk on DigitalOcean inference and Gemini, per-app keys, monthly budget | implemented | [`platform/charts/models/`](platform/charts/models/), [ADR 0014](adr/0014-model-gateway.md) |
 | Research workspace (v0.2, Phase 5): LibreChat at `chat.<domain>`, Keycloak-only sign-in for the role `workspace-user`, the gateway as its only model endpoint, managed MongoDB | implemented | [`platform/values/librechat.yaml`](platform/values/librechat.yaml), [`platform/charts/workspace/`](platform/charts/workspace/), [ADR 0015](adr/0015-workspace.md) |
 | Council service (v0.2, Phase 5): one brief to all seven seats in their roles, the clerk's summary, decision records; internal only; provider data terms recorded | implemented | [`apps/council/`](apps/council/), [`platform/charts/council/`](platform/charts/council/), [ADR 0016](adr/0016-provider-data-terms.md), [ADR 0017](adr/0017-council-service.md) |
+| Council front end (v0.2, Phase 6.1): `council.<domain>`: convene the council, watch the seats answer, decision records with verdict, stances and steps; Keycloak sign-in | implemented | [`apps/council-web/`](apps/council-web/), [`platform/charts/council-web/`](platform/charts/council-web/), [ADR 0018](adr/0018-council-front-end.md) |
 | Admin server (tools, keys, SSH from anywhere) | implemented | [`scripts/admin/`](scripts/admin/) |
 | Infrastructure for AWS | concept (stub) | [`infra/tofu/aws/`](infra/tofu/aws/) |
 | Architecture decision records | written | [`adr/`](adr/) |
@@ -62,7 +63,7 @@ Polyclave keeps four things independent, so each can change without touching the
 polyclave/
 ├── versions.lock       # every pinned version, never "latest"
 ├── compose/            # single-machine setup (v0.1)
-├── apps/council/       # our own council service (tests, image built by CI)
+├── apps/               # our own apps: the council service and its front end (tests, images built by CI)
 ├── platform/           # what Argo CD installs: app of apps, charts, values, encrypted secrets
 ├── mirror/             # every image the platform runs, copied to our registry
 ├── modules/            # one folder per platform module, K8AI module format

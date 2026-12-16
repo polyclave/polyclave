@@ -1,0 +1,162 @@
+"""Tests for the council front end with a fake Keycloak and a fake council service."""
+
+import json
+import time
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+
+from web import app as webapp
+
+ISSUER = "https://auth.example.com/realms/polyclave"
+PUBLIC = "https://council.example.com"
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+class FakeJwks:
+    class K:
+        key = KEY.public_key()
+
+    def get_signing_key_from_jwt(self, token):
+        return self.K()
+
+
+def token(claims):
+    base = {"iss": ISSUER, "iat": int(time.time()), "exp": int(time.time()) + 300}
+    return jwt.encode({**base, **claims}, KEY, algorithm="RS256")
+
+
+def make(monkeypatch, roles=("workspace-user",)):
+    seen = {"council": []}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        url = str(req.url)
+        if url.endswith("/.well-known/openid-configuration"):
+            return httpx.Response(200, json={"authorization_endpoint": ISSUER + "/protocol/openid-connect/auth",
+                                             "token_endpoint": ISSUER + "/protocol/openid-connect/token",
+                                             "end_session_endpoint": ISSUER + "/protocol/openid-connect/logout",
+                                             "jwks_uri": ISSUER + "/protocol/openid-connect/certs"})
+        if url.endswith("/protocol/openid-connect/token"):
+            form = parse_qs(req.content.decode())
+            assert form["client_secret"] == ["web-secret"] and form["code_verifier"][0]
+            nonce = seen["nonce"]
+            return httpx.Response(200, json={
+                "id_token": token({"aud": "council-web", "sub": "u-1", "preferred_username": "raj",
+                                   "name": "Raj Mars Marni", "nonce": nonce}),
+                "access_token": token({"aud": "account", "realm_access": {"roles": list(roles)}})})
+        if req.url.host == "council":
+            assert req.headers["authorization"] == "Bearer council-key"
+            seen["council"].append((req.method, req.url.path, req.content))
+            if req.url.path == "/v1/runs" and req.method == "POST":
+                return httpx.Response(200, content=b'event: start\ndata: {"id":"r1","seats":[]}\n\nevent: done\ndata: {"id":"r1"}\n\n',
+                                      headers={"content-type": "text/event-stream"})
+            if req.url.path == "/v1/runs":
+                return httpx.Response(200, json={"runs": []})
+            if req.url.path == "/v1/runs/r0":
+                return httpx.Response(200, json={"brief": [{"role": "user", "content": "first"}],
+                                                 "clerk": {"ok": True, "text": "summary one"}})
+            return httpx.Response(404, json={"detail": "no such run"})
+        return httpx.Response(500)
+
+    s = webapp.Settings({"PUBLIC_URL": PUBLIC, "OIDC_ISSUER": ISSUER, "OIDC_CLIENT_SECRET": "web-secret",
+                         "SESSION_SECRET": "x" * 64, "COUNCIL_URL": "http://council:8000",
+                         "COUNCIL_API_KEY": "council-key", "THEME_URL": "https://app.example.com/theme"})
+    app = webapp.create_app(s, transport=httpx.MockTransport(handler), jwks_client=FakeJwks())
+    return TestClient(app, base_url=PUBLIC), seen
+
+
+def sign_in(client, seen):
+    r = client.get("/login?next=/records/abc", follow_redirects=False)
+    q = parse_qs(urlsplit(r.headers["location"]).query)
+    pending = webapp.unsign(b"x" * 64, r.cookies.get("pc_login"))
+    seen["nonce"] = pending["nonce"]
+    return client.get(f"/callback?code=c1&state={q['state'][0]}", follow_redirects=False), q
+
+
+def test_pages_need_sign_in(monkeypatch):
+    client, _ = make(monkeypatch)
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"].startswith("/login?next=")
+    assert client.get("/api/me").status_code == 401
+    assert client.get("/healthz").json()["status"] == "ok"
+
+
+def test_login_uses_pkce_and_a_short_lived_cookie(monkeypatch):
+    client, _ = make(monkeypatch)
+    r = client.get("/login", follow_redirects=False)
+    loc = r.headers["location"]
+    assert loc.startswith(ISSUER + "/protocol/openid-connect/auth?")
+    q = parse_qs(urlsplit(loc).query)
+    assert q["client_id"] == ["council-web"] and q["code_challenge_method"] == ["S256"]
+    assert q["redirect_uri"] == [PUBLIC + "/callback"]
+    cookie = r.headers["set-cookie"]
+    assert "HttpOnly" in cookie and "Secure" in cookie and "Path=/callback" in cookie
+
+
+def test_sign_in_sets_session_and_returns_to_the_page(monkeypatch):
+    client, seen = make(monkeypatch)
+    r, _ = sign_in(client, seen)
+    assert r.status_code == 302 and r.headers["location"] == "/records/abc"
+    assert "pc_session=" in r.headers["set-cookie"] and "HttpOnly" in r.headers["set-cookie"]
+    me = client.get("/api/me").json()
+    assert me["name"] == "Raj Mars Marni" and me["username"] == "raj"
+    page = client.get("/")
+    assert page.status_code == 200 and "https://app.example.com/theme/polyclave.css" in page.text
+    assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+    assert page.headers["cache-control"] == "no-store"
+
+
+def test_without_the_role_sign_in_is_refused(monkeypatch):
+    client, seen = make(monkeypatch, roles=("offline_access",))
+    r, _ = sign_in(client, seen)
+    assert r.headers["location"] == "/signed-out?reason=denied"
+    assert client.get("/api/me").status_code == 401
+
+
+def test_a_wrong_state_is_refused(monkeypatch):
+    client, seen = make(monkeypatch)
+    client.get("/login", follow_redirects=False)
+    r = client.get("/callback?code=c1&state=forged", follow_redirects=False)
+    assert r.headers["location"] == "/signed-out?reason=failed"
+
+
+def test_a_tampered_session_is_ignored():
+    good = webapp.sign(b"k" * 40, {"sub": "a", "exp": time.time() + 60})
+    body, mac = good.split(".")
+    assert webapp.unsign(b"k" * 40, good)["sub"] == "a"
+    assert webapp.unsign(b"k" * 40, body + "x." + mac) is None
+    assert webapp.unsign(b"k" * 40, webapp.sign(b"k" * 40, {"exp": time.time() - 1})) is None
+
+
+def test_open_redirects_are_refused():
+    assert webapp.safe_next("//evil.example") == "/"
+    assert webapp.safe_next("https://evil.example") == "/"
+    assert webapp.safe_next("/records/1") == "/records/1"
+
+
+def test_convening_needs_this_site_as_origin_and_relays_the_stream(monkeypatch):
+    client, seen = make(monkeypatch)
+    sign_in(client, seen)
+    bad = client.post("/api/runs", json={"brief": "hi"}, headers={"origin": "https://evil.example"})
+    assert bad.status_code == 403
+    r = client.post("/api/runs", json={"brief": "Should we?", "followUpOf": "r0"}, headers={"origin": PUBLIC})
+    assert r.status_code == 200 and "event: done" in r.text
+    method, path, content = seen["council"][-1]
+    sent = json.loads(content)
+    assert sent["user"] == "web:raj"
+    assert [m["content"] for m in sent["messages"]] == ["first", "summary one", "Should we?"]
+
+
+def test_sign_out_ends_the_keycloak_session(monkeypatch):
+    client, seen = make(monkeypatch)
+    sign_in(client, seen)
+    r = client.get("/logout", follow_redirects=False)
+    loc = r.headers["location"]
+    assert loc.startswith(ISSUER + "/protocol/openid-connect/logout?")
+    q = parse_qs(urlsplit(loc).query)
+    assert q["post_logout_redirect_uri"] == [PUBLIC + "/signed-out"] and q["id_token_hint"][0]
+    assert 'pc_session=""' in r.headers["set-cookie"] or "Max-Age=0" in r.headers["set-cookie"]

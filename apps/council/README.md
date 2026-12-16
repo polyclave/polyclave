@@ -6,7 +6,7 @@ To the workspace (LibreChat) it looks like one OpenAI-compatible model, `council
 
 | Path | What it is |
 | --- | --- |
-| `council/app.py` | The service (FastAPI): `/v1/chat/completions` (`council` and `clerk`), `/v1/models`, `/v1/runs`, `/v1/runs/{id}`, `/healthz`, `/readyz` |
+| `council/app.py` | The service (FastAPI): `/v1/chat/completions` (`council` and `clerk`, for LibreChat), `POST /v1/runs` (a run as a stream of events, for the council front end), `/v1/models`, `GET /v1/runs`, `/v1/runs/{id}`, `/healthz`, `/readyz` |
 | `tests/` | Tests with a fake gateway: `python -m pytest -q tests` |
 | `requirements.in` / `requirements.txt` | Direct dependencies / every package pinned with its hash |
 | `Dockerfile` | Image `ghcr.io/polyclave/council:<VERSION>`, built from our mirrored Python image, non-root |
@@ -19,7 +19,8 @@ The seats, their roles and the clerk's instructions are configuration, not code:
 1. The person's conversation goes to every seat at once. Each seat gets a system message: its role, the rule to answer only from that role, and a length guide.
 2. Answers stream back to the workspace as each seat finishes. A seat that fails or times out is shown as "No answer" and the run goes on.
 3. The clerk gets the brief and every answer and writes the summary.
-4. The run is saved in PostgreSQL (`council` database, table `council_runs`): the brief, each seat's answer, model, tokens, cost and time, and the clerk's summary. The answer ends with the record's id.
+4. The clerk also turns the run into data for the record: a one-sentence verdict, each seat's stance and main point, who backs which claim, the steps in order with their risks, and open questions. If that data cannot be read, the record keeps the summary alone.
+5. The run is saved in PostgreSQL (`council` database, table `council_runs`): the brief, each seat's answer, model, tokens, cost and time, and the clerk's summary. The answer ends with the record's id.
 
 Limits (in `council.yaml`): tokens per seat and for the clerk, the time a model may take, the longest brief, and how many runs may go at once (more are refused with 429).
 

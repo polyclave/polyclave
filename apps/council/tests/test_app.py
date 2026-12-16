@@ -67,6 +67,14 @@ def gateway(fail_models=(), think_models=()):
                                   "usage": {"completion_tokens": body["max_tokens"]}},
                                   headers={"x-litellm-response-cost": "0.002"})
         text = f"answer from {body['model']}"
+        if body["messages"][0]["content"].startswith("You turn a council"):
+            text = json.dumps({"verdict": "Use Git for docs.",
+                               "seats": [{"role": "Architecture", "stance": "Git", "lean": "agree", "point": "p"},
+                                         {"role": "Red team", "stance": "Wiki", "lean": "disagree", "point": "q"},
+                                         {"role": "Nobody", "stance": "x", "lean": "agree", "point": "r"}],
+                               "claims": [{"text": "Git is better", "marks": {"Architecture": "agree", "Red team": "bogus"}}],
+                               "steps": [{"title": "Move docs", "risk": "people stop writing"}],
+                               "open_questions": ["Who owns the docs?"]})
         return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
                                          "usage": {"prompt_tokens": 10, "completion_tokens": 5}},
                               headers={"x-litellm-response-cost": "0.001"})
@@ -120,7 +128,7 @@ def test_council_run_non_streaming(config_file, monkeypatch):
     assert "## The clerk's summary" in text and "answer from clerk-model" in text
     run = d["council_run"]
     assert run["status"] == "complete" and run["stored"] is True
-    assert abs(run["cost_usd"] - 0.004) < 1e-9
+    assert abs(run["cost_usd"] - 0.005) < 1e-9  # 3 seats, the clerk, and the record's structure
     saved = records.runs[run["id"]]
     assert saved["user"] == "u1" and len(saved["seats"]) == 3 and saved["clerk"]["ok"]
     # each seat got its role in the system message and the brief; caps applied
@@ -211,3 +219,35 @@ def test_a_thinking_model_that_never_answers_says_why(config_file, monkeypatch):
         d = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()
     assert "ran out of room while thinking" in d["choices"][0]["message"]["content"]
     assert d["council_run"]["status"] == "partial"
+
+
+def test_record_structure_is_checked_and_stored(config_file, monkeypatch):
+    client, records, _ = make_client(config_file, monkeypatch)
+    with client:
+        run_id = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()["council_run"]["id"]
+    st = records.runs[run_id]["clerk"]["structure"]
+    assert st["verdict"] == "Use Git for docs."
+    assert [x["role"] for x in st["seats"]] == ["Architecture", "Red team"]  # unknown roles dropped
+    assert st["claims"][0]["marks"] == {"Architecture": "agree", "Red team": "silent", "Market": "silent"}
+    assert st["steps"][0]["risk"] == "people stop writing" and st["open_questions"] == ["Who owns the docs?"]
+    assert records.runs[run_id]["seats"][0]["color"] is None or isinstance(records.runs[run_id]["seats"][0]["color"], str)
+
+
+def test_parse_structure_rejects_junk():
+    assert council_app.parse_structure("no json here", ["A"]) is None
+    assert council_app.parse_structure('{"verdict": ""}', ["A"]) is None
+    assert council_app.parse_structure('text before {"verdict": "Yes."} after', ["A"])["verdict"] == "Yes."
+
+
+def test_event_stream_for_the_front_end(config_file, monkeypatch):
+    client, records, _ = make_client(config_file, monkeypatch)
+    with client:
+        with client.stream("POST", "/v1/runs", json={**BRIEF, "user": "web:raj"}, headers=AUTH) as r:
+            assert r.status_code == 200
+            body = "".join(r.iter_text())
+        assert client.post("/v1/runs", json=BRIEF).status_code == 401
+    events = [b.split("\n")[0][7:] for b in body.split("\n\n") if b.startswith("event: ")]
+    assert events[0] == "start" and events.count("seat") == 3
+    assert events[-3:] == ["clerk", "structure", "done"]
+    run = list(records.runs.values())[0]
+    assert run["user"] == "web:raj"
