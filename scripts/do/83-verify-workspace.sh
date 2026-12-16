@@ -89,9 +89,13 @@ print("yes" if u.startswith("mongodb") and "librechat:" in u and "tls=true" in u
   || fail "MONGO_URI is not the private, verified-TLS librechat login (61-write-secrets.sh)"
 MONGO_ID="$(doctl databases list --format ID,Name --no-header | awk -v n="$MONGO_NAME" '$2==n{print $1}')"
 if [ -n "$MONGO_ID" ]; then
-  doctl databases firewalls list "$MONGO_ID" --format Type --no-header | sort -u | python3 -c '
-import sys
-types = [l.strip() for l in sys.stdin if l.strip()]
+  # this doctl command has no --format: read its JSON (rule types and values only)
+  doctl databases firewalls list "$MONGO_ID" -o json | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+rules = d if isinstance(d, list) else d.get("rules", [])
+types = sorted({r.get("type") for r in rules})
+print("    rules: " + (", ".join(str(r.get("type")) for r in rules) or "none"))
 sys.exit(0 if types == ["k8s"] else 1)' && ok "$MONGO_NAME accepts connections only from the cluster" \
     || fail "$MONGO_NAME firewall allows more than the cluster"
 else
