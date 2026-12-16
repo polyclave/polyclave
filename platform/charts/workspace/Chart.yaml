@@ -1,0 +1,5 @@
+apiVersion: v2
+name: polyclave-workspace
+description: The research workspace's public address (chat.<domain>) and its request limits; LibreChat itself is installed from its official chart.
+type: application
+version: 0.1.0
