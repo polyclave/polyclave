@@ -73,8 +73,12 @@ clerk:
     Be concise: about 400 words.
 
 limits:
-  seatMaxTokens: 1500         # per seat answer
-  clerkMaxTokens: 2000        # the summary
+  # Token limits include the thinking that reasoning models (DeepSeek, Kimi and others) do before
+  # they write; a model that runs out before writing anything is asked once more with twice the room.
+  seatWords: 400              # the length each seat is asked to keep to
+  seatMaxTokens: 4000         # per seat answer, thinking included
+  clerkMaxTokens: 6000        # the summary, thinking included
+  retryMaxTokens: 12000       # the most a second try may use
   timeoutSeconds: 300         # a seat that takes longer is shown as "No answer"
   maxBriefChars: 60000        # the whole conversation sent to the council
   concurrentRuns: 2           # more at once are refused (429), to keep spend predictable

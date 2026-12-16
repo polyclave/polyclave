@@ -24,7 +24,7 @@ def config_file(tmp_path):
         clerk:
           model: clerk-model
           prompt: Sum up.
-        limits: {seatMaxTokens: 300, clerkMaxTokens: 400, timeoutSeconds: 5, maxBriefChars: 1000, concurrentRuns: 1}
+        limits: {seatMaxTokens: 300, clerkMaxTokens: 400, retryMaxTokens: 800, timeoutSeconds: 5, maxBriefChars: 1000, concurrentRuns: 1}
     """))
     return str(p)
 
@@ -52,7 +52,7 @@ class MemoryRecords:
         return self.runs.get(run_id)
 
 
-def gateway(fail_models=()):
+def gateway(fail_models=(), think_models=()):
     calls = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -61,20 +61,25 @@ def gateway(fail_models=()):
         calls.append(body)
         if body["model"] in fail_models:
             return httpx.Response(403, json={"error": {"message": "model not allowed"}})
+        if body["model"] in think_models and body["max_tokens"] < 500:
+            return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": None,
+                                  "reasoning_content": "thinking..."}, "finish_reason": "length"}],
+                                  "usage": {"completion_tokens": body["max_tokens"]}},
+                                  headers={"x-litellm-response-cost": "0.002"})
         text = f"answer from {body['model']}"
-        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": text}}],
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
                                          "usage": {"prompt_tokens": 10, "completion_tokens": 5}},
                               headers={"x-litellm-response-cost": "0.001"})
     return httpx.MockTransport(handler), calls
 
 
-def make_client(config_file, monkeypatch, records=None, fail_models=()):
+def make_client(config_file, monkeypatch, records=None, fail_models=(), think_models=()):
     monkeypatch.setenv("COUNCIL_CONFIG", config_file)
     monkeypatch.setenv("COUNCIL_API_KEY", KEY)
     monkeypatch.setenv("GATEWAY_KEY", "gw-key")
     monkeypatch.setenv("GATEWAY_URL", "http://gateway")
     monkeypatch.setattr(council_app, "CONFIG_PATH", config_file)
-    transport, calls = gateway(fail_models)
+    transport, calls = gateway(fail_models, think_models)
     settings = council_app.Settings.__new__(council_app.Settings)
     settings.api_key, settings.gateway_url, settings.gateway_key, settings.database_url = KEY, "http://gateway", "gw-key", ""
     settings.config = council_app.load_config(config_file)
@@ -182,3 +187,27 @@ def test_runs_lookup(config_file, monkeypatch):
         run_id = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()["council_run"]["id"]
         assert client.get(f"/v1/runs/{run_id}", headers=AUTH).json()["status"] == "complete"
         assert client.get("/v1/runs/not-a-uuid", headers=AUTH).status_code == 404
+
+
+def test_a_thinking_model_that_runs_out_of_room_is_asked_again(config_file, monkeypatch):
+    client, records, calls = make_client(config_file, monkeypatch, think_models=("seat-c", "clerk-model"))
+    with client:
+        d = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()
+    assert d["council_run"]["status"] == "complete"
+    run = records.runs[d["council_run"]["id"]]
+    market = [x for x in run["seats"] if x["role"] == "Market"][0]
+    assert market["ok"] and market["retried"] and abs(market["cost_usd"] - 0.003) < 1e-9
+    assert run["clerk"]["ok"] and run["clerk"]["retried"]
+    assert [c["max_tokens"] for c in calls if c["model"] == "seat-c"] == [300, 600]
+
+
+def test_a_thinking_model_that_never_answers_says_why(config_file, monkeypatch):
+    import yaml
+    cfg = yaml.safe_load(open(config_file))
+    cfg["limits"]["retryMaxTokens"] = 300  # no more room to retry with
+    open(config_file, "w").write(yaml.safe_dump(cfg))
+    client, _, _ = make_client(config_file, monkeypatch, think_models=("seat-c",))
+    with client:
+        d = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()
+    assert "ran out of room while thinking" in d["choices"][0]["message"]["content"]
+    assert d["council_run"]["status"] == "partial"

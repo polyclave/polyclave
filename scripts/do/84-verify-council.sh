@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 84-verify-council.sh  [READ-ONLY; one test council run, about 5 to 10 cents]
+# 84-verify-council.sh  [READ-ONLY; one test council run, about 10 to 20 cents]
 # Phase 5 exit test for the council service: it runs from our own image, has no public address,
 # refuses calls without its key, reaches models only through its own gateway key, and a full
 # council (every seat, then the clerk) answers a brief from the workspace's side and is kept as a
@@ -60,13 +60,13 @@ JS
 )"
 [ "$refused" = "401 401" ] && ok "calls without the council key are refused (401)" || fail "calls without the key answered: ${refused:-nothing}"
 
-say "A full council run (one short test brief; about a minute)"
+say "A full council run (one short test brief; one to three minutes)"
 result="$(TEST_USER="$TEST_USER" from_workspace <<JS 2>/dev/null || true
 (async () => {
   const H = { Authorization: 'Bearer ' + process.env.COUNCIL_API_KEY, 'Content-Type': 'application/json' };
   const r = await fetch('http://council.council.svc:8000/v1/chat/completions', {
     method: 'POST', headers: H,
-    body: JSON.stringify({ model: 'council', user: '$TEST_USER', max_tokens: 300, messages: [{ role: 'user', content:
+    body: JSON.stringify({ model: 'council', user: '$TEST_USER', messages: [{ role: 'user', content:
       'A five-person team wants to move its internal documentation from a wiki to Markdown files in Git. ' +
       'Should it? Answer in at most five sentences.' }] }),
   });

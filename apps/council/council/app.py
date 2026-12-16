@@ -50,8 +50,9 @@ def load_config(path: str = CONFIG_PATH) -> dict[str, Any]:
     if not (cfg.get("clerk") or {}).get("model"):
         raise ValueError("council.yaml: clerk.model is missing")
     limits = cfg.setdefault("limits", {})
-    limits.setdefault("seatMaxTokens", 1500)
-    limits.setdefault("clerkMaxTokens", 2000)
+    limits.setdefault("seatMaxTokens", 4000)
+    limits.setdefault("clerkMaxTokens", 6000)
+    limits.setdefault("retryMaxTokens", 12000)
     limits.setdefault("timeoutSeconds", 300)
     limits.setdefault("maxBriefChars", 60000)
     limits.setdefault("concurrentRuns", 2)
@@ -160,6 +161,24 @@ def _text_of(message: dict[str, Any]) -> str:
 
 async def call_model(client: httpx.AsyncClient, s: Settings, model: str, messages: list[dict[str, Any]],
                      max_tokens: int, user: str | None) -> dict[str, Any]:
+    """One answer from the gateway. Reasoning models spend part of max_tokens thinking; when one
+    runs out before writing anything, it is asked once more with twice the room."""
+    res = await _call_once(client, s, model, messages, max_tokens, user)
+    if not res["ok"] and res.get("finish_reason") == "length" and res.get("error") == "empty answer":
+        bigger = min(max_tokens * 2, s.config["limits"]["retryMaxTokens"])
+        if bigger > max_tokens:
+            first_cost, first_seconds = res.get("cost_usd", 0.0), res.get("seconds", 0.0)
+            res = await _call_once(client, s, model, messages, bigger, user)
+            res["cost_usd"] = float(res.get("cost_usd") or 0) + float(first_cost or 0)
+            res["seconds"] = round(float(res.get("seconds") or 0) + float(first_seconds or 0), 1)
+            res["retried"] = True
+    if not res["ok"] and res.get("error") == "empty answer" and res.get("finish_reason") == "length":
+        res["error"] = "ran out of room while thinking (raise seatMaxTokens or clerkMaxTokens)"
+    return res
+
+
+async def _call_once(client: httpx.AsyncClient, s: Settings, model: str, messages: list[dict[str, Any]],
+                     max_tokens: int, user: str | None) -> dict[str, Any]:
     started = time.monotonic()
     body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": max_tokens}
     if user:
@@ -179,7 +198,8 @@ async def call_model(client: httpx.AsyncClient, s: Settings, model: str, message
             detail = r.text
         return {"ok": False, "error": f"HTTP {r.status_code}: {detail[:200]}", "seconds": seconds}
     d = r.json()
-    msg = (d.get("choices") or [{}])[0].get("message") or {}
+    choice = (d.get("choices") or [{}])[0]
+    msg = choice.get("message") or {}
     text = (_text_of(msg) or "").strip()
     usage = d.get("usage") or {}
     try:
@@ -187,6 +207,7 @@ async def call_model(client: httpx.AsyncClient, s: Settings, model: str, message
     except ValueError:
         cost = 0.0
     return {"ok": bool(text), "text": text, "error": None if text else "empty answer",
+            "finish_reason": choice.get("finish_reason"), "max_tokens": max_tokens,
             "input_tokens": usage.get("prompt_tokens", 0), "output_tokens": usage.get("completion_tokens", 0),
             "cost_usd": cost, "seconds": seconds}
 
@@ -203,7 +224,7 @@ PREAMBLE = (
 
 def seat_messages(cfg: dict[str, Any], seat: dict[str, Any], convo: list[dict[str, Any]]) -> list[dict[str, Any]]:
     n = len(cfg["seats"])
-    words = max(100, int(cfg["limits"]["seatMaxTokens"] * 0.5))
+    words = cfg["limits"].get("seatWords", 400)
     system = PREAMBLE.format(n=n, role=seat["role"], words=words) + "\n\n" + seat["prompt"].strip()
     extra = [_text_of(m) for m in convo if m.get("role") == "system" and _text_of(m)]
     if extra:
