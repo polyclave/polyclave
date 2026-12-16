@@ -21,6 +21,7 @@ Website: [polyclave.com](https://polyclave.com) · Built on the [K8AI](https://k
 | Secrets and sign-in (v0.2, Phase 3): SOPS, Keycloak with passkeys for admins, sign-in rate limits, Argo CD sign-in, cluster console (Headlamp) | implemented | [`platform/charts/identity/`](platform/charts/identity/), [`platform/secrets/`](platform/secrets/), [admin handbook](docs/admin/README.md) |
 | Public pages (v0.2.3): About page at `app.<domain>`, Polyclave theme on the sign-in, Argo CD and not-found pages | implemented | [`platform/charts/hello/`](platform/charts/hello/) |
 | Model gateway (v0.2, Phase 4): LiteLLM, seven council seats and a clerk on DigitalOcean inference and Gemini, per-app keys, monthly budget | implemented | [`platform/charts/models/`](platform/charts/models/), [ADR 0014](adr/0014-model-gateway.md) |
+| Research workspace (v0.2, Phase 5): LibreChat at `chat.<domain>`, Keycloak-only sign-in for the role `workspace-user`, the gateway as its only model endpoint, managed MongoDB | implemented | [`platform/values/librechat.yaml`](platform/values/librechat.yaml), [`platform/charts/workspace/`](platform/charts/workspace/), [ADR 0015](adr/0015-workspace.md) |
 | Admin server (tools, keys, SSH from anywhere) | implemented | [`scripts/admin/`](scripts/admin/) |
 | Infrastructure for AWS | concept (stub) | [`infra/tofu/aws/`](infra/tofu/aws/) |
 | Architecture decision records | written | [`adr/`](adr/) |

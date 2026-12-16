@@ -1,0 +1,27 @@
+# Set by the app of apps (platform/apps): cloud and domain.
+cloud: do
+domain: polyclave.com
+
+host: chat                       # the workspace is at chat.<domain>
+
+# LibreChat's Service, from the official chart (platform/values/librechat.yaml)
+backend:
+  service: librechat
+  port: 3080
+
+# Longest a single request may run. Answers stream for minutes on the larger seats, so this is
+# far above the Gateway's default of 15 seconds.
+requestTimeout: 900s
+
+# Requests per minute per visitor IP, enforced by the Gateway before LibreChat
+# (LibreChat's own message limits apply on top). docs/admin/README.md, Workspace.
+rateLimits:
+  signInPerMinute: 20            # /oauth/ (starting and finishing a Keycloak sign-in)
+  allPerMinute: 600              # everything else on chat.<domain>
+
+# The workspace's own key to the model gateway (in librechat-credentials-env), registered by
+# scripts/do/82-workspace-key.sh. Its monthly limit sits inside the platform's own budget
+# (platform/charts/models/values.yaml). Not used by the chart's templates.
+gatewayKey:
+  alias: librechat
+  maxUsd: 100
