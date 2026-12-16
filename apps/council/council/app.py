@@ -1,0 +1,506 @@
+"""Polyclave council service.
+
+One brief goes to every council seat at once, each answering from its own role; then the clerk
+writes a summary of where the seats agree, where they differ, and what to do. Every run is kept
+as a decision record in PostgreSQL.
+
+To LibreChat it looks like one OpenAI-compatible model named "council" (and "clerk", used for
+conversation titles). It reaches models only through the model gateway, with its own key.
+Prompt and answer text is never written to the logs; only run ids, counts, costs and timings.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import logging
+import os
+import time
+import uuid
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator
+
+import httpx
+import yaml
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+
+log = logging.getLogger("council")
+logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)  # request lines add nothing; never log bodies
+
+VERSION = os.environ.get("COUNCIL_VERSION", "dev")
+CONFIG_PATH = os.environ.get("COUNCIL_CONFIG", "/etc/council/council.yaml")
+KEEPALIVE_SECONDS = 15
+
+
+# ------------------------------------------------------------------ configuration
+
+def load_config(path: str = CONFIG_PATH) -> dict[str, Any]:
+    with open(path, encoding="utf-8") as f:
+        cfg = yaml.safe_load(f)
+    seats = cfg.get("seats") or []
+    if not seats:
+        raise ValueError("council.yaml: no seats")
+    for s in seats:
+        for k in ("model", "role", "prompt"):
+            if not s.get(k):
+                raise ValueError(f"council.yaml: a seat is missing {k}")
+    if not (cfg.get("clerk") or {}).get("model"):
+        raise ValueError("council.yaml: clerk.model is missing")
+    limits = cfg.setdefault("limits", {})
+    limits.setdefault("seatMaxTokens", 4000)
+    limits.setdefault("clerkMaxTokens", 6000)
+    limits.setdefault("retryMaxTokens", 12000)
+    limits.setdefault("timeoutSeconds", 300)
+    limits.setdefault("maxBriefChars", 60000)
+    limits.setdefault("concurrentRuns", 2)
+    return cfg
+
+
+class Settings:
+    def __init__(self) -> None:
+        self.api_key = os.environ.get("COUNCIL_API_KEY", "")
+        self.gateway_url = os.environ.get("GATEWAY_URL", "http://litellm.models.svc:4000").rstrip("/")
+        self.gateway_key = os.environ.get("GATEWAY_KEY", "")
+        self.database_url = os.environ.get("DATABASE_URL", "")
+        self.config = load_config()
+        if not self.api_key or not self.gateway_key:
+            raise RuntimeError("COUNCIL_API_KEY and GATEWAY_KEY must be set")
+
+
+# ------------------------------------------------------------------ decision records
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS council_runs (
+  id           uuid PRIMARY KEY,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  user_ref     text,
+  status       text NOT NULL,
+  brief        jsonb NOT NULL,
+  seats        jsonb NOT NULL,
+  clerk        jsonb NOT NULL,
+  cost_usd     numeric(12, 6) NOT NULL,
+  duration_ms  integer NOT NULL,
+  service      text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS council_runs_created_at ON council_runs (created_at DESC);
+"""
+
+
+class Records:
+    """Decision records in PostgreSQL (one row per council run)."""
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+        self.ready = False
+
+    async def _conn(self):
+        import psycopg  # imported here so tests can run without a database driver installed
+        return await psycopg.AsyncConnection.connect(self.url, connect_timeout=10)
+
+    async def ensure_schema(self) -> None:
+        if self.ready:
+            return
+        async with await self._conn() as conn:
+            await conn.execute(SCHEMA)
+            await conn.commit()
+        self.ready = True
+
+    async def ping(self) -> None:
+        async with await self._conn() as conn:
+            await conn.execute("SELECT 1")
+
+    async def save(self, run: dict[str, Any]) -> None:
+        from psycopg.types.json import Jsonb
+        await self.ensure_schema()
+        async with await self._conn() as conn:
+            await conn.execute(
+                "INSERT INTO council_runs (id, user_ref, status, brief, seats, clerk, cost_usd, duration_ms, service)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (run["id"], run.get("user"), run["status"], Jsonb(run["brief"]), Jsonb(run["seats"]),
+                 Jsonb(run["clerk"]), run["cost_usd"], run["duration_ms"], run["service"]))
+            await conn.commit()
+
+    async def list(self, limit: int) -> list[dict[str, Any]]:
+        await self.ensure_schema()
+        async with await self._conn() as conn:
+            cur = await conn.execute(
+                "SELECT id, created_at, status, jsonb_array_length(seats),"
+                " (SELECT count(*) FROM jsonb_array_elements(seats) s WHERE s->>'ok' = 'true'),"
+                " cost_usd, duration_ms, user_ref FROM council_runs ORDER BY created_at DESC LIMIT %s", (limit,))
+            rows = await cur.fetchall()
+        return [{"id": str(r[0]), "created_at": r[1].isoformat(), "status": r[2], "seats": r[3],
+                 "seats_answered": r[4], "cost_usd": float(r[5]), "duration_ms": r[6], "user": r[7]} for r in rows]
+
+    async def get(self, run_id: str) -> dict[str, Any] | None:
+        await self.ensure_schema()
+        async with await self._conn() as conn:
+            cur = await conn.execute(
+                "SELECT id, created_at, user_ref, status, brief, seats, clerk, cost_usd, duration_ms, service"
+                " FROM council_runs WHERE id = %s", (run_id,))
+            r = await cur.fetchone()
+        if not r:
+            return None
+        return {"id": str(r[0]), "created_at": r[1].isoformat(), "user": r[2], "status": r[3], "brief": r[4],
+                "seats": r[5], "clerk": r[6], "cost_usd": float(r[7]), "duration_ms": r[8], "service": r[9]}
+
+
+# ------------------------------------------------------------------ talking to the gateway
+
+def _text_of(message: dict[str, Any]) -> str:
+    """Message content as plain text (OpenAI content may be a list of parts)."""
+    c = message.get("content")
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        return "\n".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
+    return ""
+
+
+async def call_model(client: httpx.AsyncClient, s: Settings, model: str, messages: list[dict[str, Any]],
+                     max_tokens: int, user: str | None) -> dict[str, Any]:
+    """One answer from the gateway. Reasoning models spend part of max_tokens thinking; when one
+    runs out before writing anything, it is asked once more with twice the room."""
+    res = await _call_once(client, s, model, messages, max_tokens, user)
+    if not res["ok"] and res.get("finish_reason") == "length" and res.get("error") == "empty answer":
+        bigger = min(max_tokens * 2, s.config["limits"]["retryMaxTokens"])
+        if bigger > max_tokens:
+            first_cost, first_seconds = res.get("cost_usd", 0.0), res.get("seconds", 0.0)
+            res = await _call_once(client, s, model, messages, bigger, user)
+            res["cost_usd"] = float(res.get("cost_usd") or 0) + float(first_cost or 0)
+            res["seconds"] = round(float(res.get("seconds") or 0) + float(first_seconds or 0), 1)
+            res["retried"] = True
+    if not res["ok"] and res.get("error") == "empty answer" and res.get("finish_reason") == "length":
+        res["error"] = "ran out of room while thinking (raise seatMaxTokens or clerkMaxTokens)"
+    return res
+
+
+async def _call_once(client: httpx.AsyncClient, s: Settings, model: str, messages: list[dict[str, Any]],
+                     max_tokens: int, user: str | None) -> dict[str, Any]:
+    started = time.monotonic()
+    body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": max_tokens}
+    if user:
+        body["user"] = user
+    try:
+        r = await client.post(f"{s.gateway_url}/v1/chat/completions", json=body,
+                              headers={"Authorization": f"Bearer {s.gateway_key}"},
+                              timeout=s.config["limits"]["timeoutSeconds"])
+    except httpx.HTTPError as e:
+        return {"ok": False, "error": f"{type(e).__name__}", "seconds": round(time.monotonic() - started, 1)}
+    seconds = round(time.monotonic() - started, 1)
+    if r.status_code != 200:
+        try:
+            detail = r.json().get("error", {})
+            detail = detail.get("message", "") if isinstance(detail, dict) else str(detail)
+        except ValueError:
+            detail = r.text
+        return {"ok": False, "error": f"HTTP {r.status_code}: {detail[:200]}", "seconds": seconds}
+    d = r.json()
+    choice = (d.get("choices") or [{}])[0]
+    msg = choice.get("message") or {}
+    text = (_text_of(msg) or "").strip()
+    usage = d.get("usage") or {}
+    try:
+        cost = float(r.headers.get("x-litellm-response-cost") or 0)
+    except ValueError:
+        cost = 0.0
+    return {"ok": bool(text), "text": text, "error": None if text else "empty answer",
+            "finish_reason": choice.get("finish_reason"), "max_tokens": max_tokens,
+            "input_tokens": usage.get("prompt_tokens", 0), "output_tokens": usage.get("completion_tokens", 0),
+            "cost_usd": cost, "seconds": seconds}
+
+
+# ------------------------------------------------------------------ the council run
+
+PREAMBLE = (
+    "You hold one seat on a council of {n} reviewers, each a different model with a different role. "
+    "Your role: {role}. Answer only from that role; the other seats cover the rest. Be specific to the "
+    "brief, say plainly what you are unsure of or would need to check, and keep to about {words} words. "
+    "Use short Markdown headings or bullets only where they help."
+)
+
+
+def seat_messages(cfg: dict[str, Any], seat: dict[str, Any], convo: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    n = len(cfg["seats"])
+    words = cfg["limits"].get("seatWords", 400)
+    system = PREAMBLE.format(n=n, role=seat["role"], words=words) + "\n\n" + seat["prompt"].strip()
+    extra = [_text_of(m) for m in convo if m.get("role") == "system" and _text_of(m)]
+    if extra:
+        system += "\n\nInstructions from the person who wrote the brief:\n" + "\n".join(extra)
+    msgs = [{"role": "system", "content": system}]
+    msgs += [{"role": m["role"], "content": _text_of(m)} for m in convo if m.get("role") in ("user", "assistant")]
+    return msgs
+
+
+def clerk_messages(cfg: dict[str, Any], convo: list[dict[str, Any]], results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    transcript = "\n\n".join(f"{'Person' if m['role'] == 'user' else 'Council'}: {_text_of(m)}"
+                             for m in convo if m.get("role") in ("user", "assistant"))
+    answers = "\n\n".join(
+        f"### {r['role']} ({r['model']})\n{r['text'] if r['ok'] else '(no answer: ' + str(r['error']) + ')'}"
+        for r in results)
+    return [
+        {"role": "system", "content": cfg["clerk"]["prompt"].strip()},
+        {"role": "user", "content": f"The brief and the conversation so far:\n\n{transcript}\n\n"
+                                    f"The seats' answers to the latest message:\n\n{answers}"},
+    ]
+
+
+def run_footer(run_id: str, results: list[dict[str, Any]], cost: float, stored: bool) -> str:
+    answered = sum(1 for r in results if r["ok"])
+    record = f"Decision record `{run_id}`" if stored else f"Run `{run_id}` (decision record NOT stored)"
+    return f"\n\n---\n*{record} · {answered} of {len(results)} seats answered · ${cost:.4f}*\n"
+
+
+def seat_section(r: dict[str, Any]) -> str:
+    body = r["text"] if r["ok"] else f"_No answer: {r['error']}_"
+    return f"### {r['role']} · `{r['model']}`\n\n{body}\n\n"
+
+
+class Council:
+    def __init__(self, settings: Settings, records: Records, client: httpx.AsyncClient) -> None:
+        self.s = settings
+        self.records = records
+        self.client = client
+        self.slots = asyncio.Semaphore(settings.config["limits"]["concurrentRuns"])
+
+    def check_brief(self, convo: list[dict[str, Any]]) -> None:
+        if not any(m.get("role") == "user" and _text_of(m).strip() for m in convo):
+            raise HTTPException(400, "no user message in the request")
+        size = sum(len(_text_of(m)) for m in convo)
+        if size > self.s.config["limits"]["maxBriefChars"]:
+            raise HTTPException(413, f"brief too long ({size} characters; limit {self.s.config['limits']['maxBriefChars']})")
+
+    async def run(self, convo: list[dict[str, Any]], user: str | None, max_tokens: int | None) -> AsyncIterator[tuple[str, Any]]:
+        """Yields ("intro", text), ("seat", result), ("clerk", result), ("done", run) and ("wait", None)
+        while nothing has arrived for a while (so streaming can send keepalives)."""
+        cfg = self.s.config
+        seat_tokens = min(max_tokens or cfg["limits"]["seatMaxTokens"], cfg["limits"]["seatMaxTokens"])
+        clerk_tokens = min(max_tokens or cfg["limits"]["clerkMaxTokens"], cfg["limits"]["clerkMaxTokens"])
+        run_id = str(uuid.uuid4())
+        started = time.monotonic()
+        seats = cfg["seats"]
+        yield "intro", f"**Council in session:** {len(seats)} seats are answering; the clerk sums up at the end.\n\n"
+
+        async def one(i: int, seat: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            res = await call_model(self.client, self.s, seat["model"], seat_messages(cfg, seat, convo), seat_tokens, user)
+            res.update({"seat": i + 1, "role": seat["role"], "model": seat["model"]})
+            return i, res
+
+        tasks = {asyncio.create_task(one(i, seat)) for i, seat in enumerate(seats)}
+        results: list[dict[str, Any] | None] = [None] * len(seats)
+        try:
+            while tasks:
+                done, tasks = await asyncio.wait(tasks, timeout=KEEPALIVE_SECONDS, return_when=asyncio.FIRST_COMPLETED)
+                if not done:
+                    yield "wait", None
+                for t in done:
+                    i, res = t.result()
+                    results[i] = res
+                    yield "seat", res
+        finally:
+            for t in tasks:
+                t.cancel()
+        final = [r for r in results if r is not None]
+
+        if any(r["ok"] for r in final):
+            clerk_task = asyncio.create_task(call_model(self.client, self.s, cfg["clerk"]["model"],
+                                                        clerk_messages(cfg, convo, final), clerk_tokens, user))
+            while True:
+                done, _ = await asyncio.wait({clerk_task}, timeout=KEEPALIVE_SECONDS)
+                if done:
+                    break
+                yield "wait", None
+            clerk = clerk_task.result()
+        else:
+            clerk = {"ok": False, "error": "no seat answered", "cost_usd": 0.0}
+        clerk["model"] = cfg["clerk"]["model"]
+        yield "clerk", clerk
+
+        cost = sum(float(r.get("cost_usd") or 0) for r in final) + float(clerk.get("cost_usd") or 0)
+        answered = sum(1 for r in final if r["ok"])
+        run = {
+            "id": run_id, "user": user, "service": VERSION,
+            "status": "complete" if answered == len(seats) and clerk["ok"] else ("partial" if answered else "failed"),
+            "brief": [{"role": m["role"], "content": _text_of(m)} for m in convo],
+            "seats": final, "clerk": clerk, "cost_usd": round(cost, 6),
+            "duration_ms": int((time.monotonic() - started) * 1000),
+        }
+        try:
+            await self.records.save(run)
+            run["stored"] = True
+        except Exception as e:  # the answer still reaches the person; the footer says it was not stored
+            log.error("run %s: decision record not stored: %s", run_id, type(e).__name__)
+            run["stored"] = False
+        log.info("run %s: %s, %d/%d seats, clerk %s, $%.4f, %.1fs", run_id, run["status"], answered, len(seats),
+                 "ok" if clerk["ok"] else "failed", cost, run["duration_ms"] / 1000)
+        yield "done", run
+
+
+# ------------------------------------------------------------------ HTTP API (OpenAI-compatible)
+
+def create_app(settings: Settings | None = None, records: Records | None = None,
+               transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
+    state: dict[str, Any] = {}
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        s = settings or Settings()
+        state["settings"] = s
+        state["records"] = records or Records(s.database_url)
+        state["client"] = httpx.AsyncClient(transport=transport) if transport else httpx.AsyncClient()
+        state["council"] = Council(s, state["records"], state["client"])
+        log.info("council %s ready: %d seats, clerk %s", VERSION, len(s.config["seats"]), s.config["clerk"]["model"])
+        yield
+        await state["client"].aclose()
+
+    app = FastAPI(title="Polyclave council", version=VERSION, lifespan=lifespan,
+                  docs_url=None, redoc_url=None, openapi_url=None)
+
+    def authorize(request: Request) -> None:
+        got = request.headers.get("authorization", "")
+        want = f"Bearer {state['settings'].api_key}"
+        if not hmac.compare_digest(got.encode(), want.encode()):
+            raise HTTPException(401, "invalid or missing key")
+
+    @app.get("/healthz")
+    async def healthz():
+        return {"status": "ok"}
+
+    @app.get("/readyz")
+    async def readyz():
+        try:
+            await state["records"].ensure_schema()
+            await state["records"].ping()
+        except Exception as e:
+            return JSONResponse({"status": "database unavailable", "error": type(e).__name__}, status_code=503)
+        return {"status": "ok", "version": VERSION}
+
+    @app.get("/v1/models")
+    async def models(request: Request):
+        authorize(request)
+        now = int(time.time())
+        return {"object": "list", "data": [
+            {"id": "council", "object": "model", "created": now, "owned_by": "polyclave"},
+            {"id": "clerk", "object": "model", "created": now, "owned_by": "polyclave"}]}
+
+    @app.get("/v1/runs")
+    async def list_runs(request: Request, limit: int = 20):
+        authorize(request)
+        return {"runs": await state["records"].list(max(1, min(limit, 100)))}
+
+    @app.get("/v1/runs/{run_id}")
+    async def get_run(request: Request, run_id: str):
+        authorize(request)
+        try:
+            uuid.UUID(run_id)
+        except ValueError:
+            raise HTTPException(404, "no such run")
+        run = await state["records"].get(run_id)
+        if not run:
+            raise HTTPException(404, "no such run")
+        return run
+
+    @app.post("/v1/chat/completions")
+    async def chat(request: Request):
+        authorize(request)
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "body is not JSON")
+        model = body.get("model") or "council"
+        convo = body.get("messages") or []
+        stream = bool(body.get("stream"))
+        user = body.get("user") if isinstance(body.get("user"), str) else None
+        max_tokens = body.get("max_tokens") or body.get("max_completion_tokens")
+        max_tokens = int(max_tokens) if isinstance(max_tokens, (int, float)) and max_tokens > 0 else None
+        s: Settings = state["settings"]
+        completion_id = f"chatcmpl-{uuid.uuid4().hex}"
+        created = int(time.time())
+
+        if model == "clerk":  # short helper calls such as conversation titles: one call to the clerk
+            res = await call_model(state["client"], s, s.config["clerk"]["model"],
+                                   [{"role": m.get("role", "user"), "content": _text_of(m)} for m in convo],
+                                   min(max_tokens or 200, s.config["limits"]["clerkMaxTokens"]), user)
+            if not res["ok"]:
+                raise HTTPException(502, f"clerk: {res['error']}")
+            return reply(completion_id, created, "clerk", res["text"], stream)
+        if model != "council":
+            raise HTTPException(404, f"unknown model {model!r}; this service offers council and clerk")
+
+        council: Council = state["council"]
+        council.check_brief(convo)
+        if council.slots.locked():
+            raise HTTPException(429, "the council is busy with other runs; try again in a minute")
+
+        if not stream:
+            async with council.slots:
+                parts: list[str] = []
+                seats_text: list[str] = []
+                clerk_text = ""
+                run: dict[str, Any] = {}
+                async for kind, val in council.run(convo, user, max_tokens):
+                    if kind == "seat":
+                        seats_text.append(seat_section(val))
+                    elif kind == "clerk":
+                        clerk_text = val["text"] if val["ok"] else f"_The clerk could not sum up: {val['error']}_"
+                    elif kind == "done":
+                        run = val
+                parts = ["## The seats\n\n", *seats_text, "## The clerk's summary\n\n", clerk_text,
+                         run_footer(run["id"], run["seats"], run["cost_usd"], run["stored"])]
+                resp = reply(completion_id, created, "council", "".join(parts), False)
+                resp["council_run"] = {"id": run["id"], "status": run["status"], "stored": run["stored"],
+                                       "cost_usd": run["cost_usd"]}
+                return resp
+
+        async def events() -> AsyncIterator[bytes]:
+            async with council.slots:
+                yield sse(chunk(completion_id, created, "council", {"role": "assistant", "content": ""}))
+                first_seat = True
+                async for kind, val in council.run(convo, user, max_tokens):
+                    if kind == "wait":
+                        yield b": keepalive\n\n"
+                        continue
+                    if kind == "intro":
+                        text = val
+                    elif kind == "seat":
+                        text = ("## The seats\n\n" if first_seat else "") + seat_section(val)
+                        first_seat = False
+                    elif kind == "clerk":
+                        text = "## The clerk's summary\n\n" + (
+                            val["text"] if val["ok"] else f"_The clerk could not sum up: {val['error']}_")
+                    else:  # done
+                        text = run_footer(val["id"], val["seats"], val["cost_usd"], val["stored"])
+                    yield sse(chunk(completion_id, created, "council", {"content": text}))
+                yield sse(chunk(completion_id, created, "council", {}, finish="stop"))
+                yield b"data: [DONE]\n\n"
+
+        return StreamingResponse(events(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    return app
+
+
+def chunk(cid: str, created: int, model: str, delta: dict[str, Any], finish: str | None = None) -> dict[str, Any]:
+    return {"id": cid, "object": "chat.completion.chunk", "created": created, "model": model,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+
+
+def sse(obj: dict[str, Any]) -> bytes:
+    return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n".encode()
+
+
+def reply(cid: str, created: int, model: str, text: str, stream: bool):
+    if stream:
+        async def one() -> AsyncIterator[bytes]:
+            yield sse(chunk(cid, created, model, {"role": "assistant", "content": text}))
+            yield sse(chunk(cid, created, model, {}, finish="stop"))
+            yield b"data: [DONE]\n\n"
+        return StreamingResponse(one(), media_type="text/event-stream")
+    return {"id": cid, "object": "chat.completion", "created": created, "model": model,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
+
+
+app = create_app()

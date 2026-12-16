@@ -78,6 +78,9 @@ code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X POST -H 'Content
   "$URL/api/auth/register" || true)"
 [[ "$code" =~ ^4 ]] && ok "self sign-up refused ($code)" || fail "sign-up answered $code"
 
+flags="$(kubectl -n "$NS" exec deploy/librechat -c librechat -- sh -c 'printf "%s %s" "$ALLOW_SHARED_LINKS" "$ALLOW_SHARED_LINKS_PUBLIC"' 2>/dev/null || true)"
+[ "$flags" = "false false" ] && ok "share links off (public and private)" || fail "share links are not off: ALLOW_SHARED_LINKS / _PUBLIC = ${flags:-unknown}"
+
 say "Database"
 uri_ok="$(kubectl -n "$NS" get secret librechat-credentials-env -o jsonpath='{.data.MONGO_URI}' | base64 -d | python3 -c '
 import sys
@@ -137,7 +140,7 @@ sys.exit(bad)
 PY
 
 say "Model gateway"
-ALIAS="$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["gatewayKey"]["alias"])' "$REPO_DIR/platform/charts/workspace/values.yaml")"
+ALIAS=librechat   # appKeys in platform/charts/models/values.yaml
 KEY_HASH="$(kubectl -n "$NS" get secret librechat-credentials-env -o jsonpath='{.data.POLYCLAVE_GATEWAY_KEY}' | base64 -d \
   | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.read().encode()).hexdigest())')"
 export KEY_HASH ALIAS
@@ -147,7 +150,7 @@ d = json.load(sys.stdin)
 keys = d.get("keys", d) if isinstance(d, dict) else d
 k = next((k for k in keys if isinstance(k, dict) and k.get("token") == os.environ["KEY_HASH"]), None)
 if not k:
-    print("    FAIL  the workspace key is not registered: run 82-workspace-key.sh"); sys.exit(1)
+    print("    FAIL  the workspace key is not registered: run 82-gateway-keys.sh"); sys.exit(1)
 print("    ok    workspace key \"{}\" registered: ${:,.4f} spent of ${} a month, {} models allowed".format(
     k.get("key_alias"), float(k.get("spend") or 0), k.get("max_budget"), len(k.get("models") or [])))
 bad = 0

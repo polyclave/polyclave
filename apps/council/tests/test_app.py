@@ -1,0 +1,213 @@
+"""Tests for the council service, with a fake gateway and an in-memory record store."""
+
+import json
+import os
+import textwrap
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from council import app as council_app
+
+KEY = "test-council-key"
+
+
+@pytest.fixture()
+def config_file(tmp_path):
+    p = tmp_path / "council.yaml"
+    p.write_text(textwrap.dedent("""
+        seats:
+          - {model: seat-a, role: Architecture, prompt: Review the design.}
+          - {model: seat-b, role: Red team, prompt: Assume it fails.}
+          - {model: seat-c, role: Market, prompt: Who buys it.}
+        clerk:
+          model: clerk-model
+          prompt: Sum up.
+        limits: {seatMaxTokens: 300, clerkMaxTokens: 400, retryMaxTokens: 800, timeoutSeconds: 5, maxBriefChars: 1000, concurrentRuns: 1}
+    """))
+    return str(p)
+
+
+class MemoryRecords:
+    def __init__(self, fail=False):
+        self.runs = {}
+        self.fail = fail
+
+    async def ensure_schema(self):
+        pass
+
+    async def ping(self):
+        pass
+
+    async def save(self, run):
+        if self.fail:
+            raise RuntimeError("database down")
+        self.runs[run["id"]] = run
+
+    async def list(self, limit):
+        return [{"id": k} for k in list(self.runs)[:limit]]
+
+    async def get(self, run_id):
+        return self.runs.get(run_id)
+
+
+def gateway(fail_models=(), think_models=()):
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == "Bearer gw-key"
+        body = json.loads(request.content)
+        calls.append(body)
+        if body["model"] in fail_models:
+            return httpx.Response(403, json={"error": {"message": "model not allowed"}})
+        if body["model"] in think_models and body["max_tokens"] < 500:
+            return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": None,
+                                  "reasoning_content": "thinking..."}, "finish_reason": "length"}],
+                                  "usage": {"completion_tokens": body["max_tokens"]}},
+                                  headers={"x-litellm-response-cost": "0.002"})
+        text = f"answer from {body['model']}"
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
+                                         "usage": {"prompt_tokens": 10, "completion_tokens": 5}},
+                              headers={"x-litellm-response-cost": "0.001"})
+    return httpx.MockTransport(handler), calls
+
+
+def make_client(config_file, monkeypatch, records=None, fail_models=(), think_models=()):
+    monkeypatch.setenv("COUNCIL_CONFIG", config_file)
+    monkeypatch.setenv("COUNCIL_API_KEY", KEY)
+    monkeypatch.setenv("GATEWAY_KEY", "gw-key")
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway")
+    monkeypatch.setattr(council_app, "CONFIG_PATH", config_file)
+    transport, calls = gateway(fail_models, think_models)
+    settings = council_app.Settings.__new__(council_app.Settings)
+    settings.api_key, settings.gateway_url, settings.gateway_key, settings.database_url = KEY, "http://gateway", "gw-key", ""
+    settings.config = council_app.load_config(config_file)
+    records = records or MemoryRecords()
+    app = council_app.create_app(settings=settings, records=records, transport=transport)
+    return TestClient(app), records, calls
+
+
+AUTH = {"Authorization": f"Bearer {KEY}"}
+BRIEF = {"model": "council", "messages": [{"role": "user", "content": "Should we use Git for docs?"}]}
+
+
+def test_key_required(config_file, monkeypatch):
+    client, _, _ = make_client(config_file, monkeypatch)
+    with client:
+        assert client.post("/v1/chat/completions", json=BRIEF).status_code == 401
+        assert client.post("/v1/chat/completions", json=BRIEF, headers={"Authorization": "Bearer wrong"}).status_code == 401
+        assert client.get("/v1/runs", headers={"Authorization": "Bearer wrong"}).status_code == 401
+        assert client.get("/healthz").status_code == 200
+
+
+def test_models(config_file, monkeypatch):
+    client, _, _ = make_client(config_file, monkeypatch)
+    with client:
+        ids = [m["id"] for m in client.get("/v1/models", headers=AUTH).json()["data"]]
+        assert ids == ["council", "clerk"]
+
+
+def test_council_run_non_streaming(config_file, monkeypatch):
+    client, records, calls = make_client(config_file, monkeypatch)
+    with client:
+        r = client.post("/v1/chat/completions", json={**BRIEF, "user": "u1"}, headers=AUTH)
+    assert r.status_code == 200
+    d = r.json()
+    text = d["choices"][0]["message"]["content"]
+    for role in ("Architecture", "Red team", "Market"):
+        assert f"### {role}" in text
+    assert "## The clerk's summary" in text and "answer from clerk-model" in text
+    run = d["council_run"]
+    assert run["status"] == "complete" and run["stored"] is True
+    assert abs(run["cost_usd"] - 0.004) < 1e-9
+    saved = records.runs[run["id"]]
+    assert saved["user"] == "u1" and len(saved["seats"]) == 3 and saved["clerk"]["ok"]
+    # each seat got its role in the system message and the brief; caps applied
+    seat_calls = [c for c in calls if c["model"].startswith("seat-")]
+    assert len(seat_calls) == 3 and all(c["max_tokens"] == 300 for c in seat_calls)
+    assert any("Red team" in c["messages"][0]["content"] for c in seat_calls)
+    assert all(c["messages"][-1]["content"] == "Should we use Git for docs?" for c in seat_calls)
+    clerk_call = [c for c in calls if c["model"] == "clerk-model"][0]
+    assert "answer from seat-b" in clerk_call["messages"][1]["content"]
+
+
+def test_council_run_streaming(config_file, monkeypatch):
+    client, records, _ = make_client(config_file, monkeypatch)
+    with client:
+        with client.stream("POST", "/v1/chat/completions", json={**BRIEF, "stream": True}, headers=AUTH) as r:
+            assert r.status_code == 200
+            lines = [ln for ln in r.iter_lines() if ln.startswith("data: ")]
+    assert lines[-1] == "data: [DONE]"
+    text = "".join(json.loads(ln[6:])["choices"][0]["delta"].get("content", "") for ln in lines[:-1])
+    assert "Council in session" in text and "### Market" in text and "Decision record" in text
+    assert len(records.runs) == 1
+
+
+def test_a_failed_seat_does_not_stop_the_council(config_file, monkeypatch):
+    client, records, _ = make_client(config_file, monkeypatch, fail_models=("seat-b",))
+    with client:
+        d = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()
+    text = d["choices"][0]["message"]["content"]
+    assert "No answer: HTTP 403" in text and "2 of 3 seats answered" in text
+    assert d["council_run"]["status"] == "partial"
+
+
+def test_record_failure_is_reported(config_file, monkeypatch):
+    client, _, _ = make_client(config_file, monkeypatch, records=MemoryRecords(fail=True))
+    with client:
+        d = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()
+    assert d["council_run"]["stored"] is False
+    assert "NOT stored" in d["choices"][0]["message"]["content"]
+
+
+def test_clerk_passthrough_for_titles(config_file, monkeypatch):
+    client, records, calls = make_client(config_file, monkeypatch)
+    with client:
+        d = client.post("/v1/chat/completions", headers=AUTH,
+                        json={"model": "clerk", "messages": [{"role": "user", "content": "title?"}]}).json()
+    assert d["choices"][0]["message"]["content"] == "answer from clerk-model"
+    assert len(calls) == 1 and not records.runs
+
+
+def test_limits(config_file, monkeypatch):
+    client, _, _ = make_client(config_file, monkeypatch)
+    with client:
+        too_long = {"model": "council", "messages": [{"role": "user", "content": "x" * 2000}]}
+        assert client.post("/v1/chat/completions", json=too_long, headers=AUTH).status_code == 413
+        assert client.post("/v1/chat/completions", json={"model": "gpt-4o", "messages": BRIEF["messages"]},
+                           headers=AUTH).status_code == 404
+        assert client.post("/v1/chat/completions", json={"model": "council", "messages": []},
+                           headers=AUTH).status_code == 400
+
+
+def test_runs_lookup(config_file, monkeypatch):
+    client, _, _ = make_client(config_file, monkeypatch)
+    with client:
+        run_id = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()["council_run"]["id"]
+        assert client.get(f"/v1/runs/{run_id}", headers=AUTH).json()["status"] == "complete"
+        assert client.get("/v1/runs/not-a-uuid", headers=AUTH).status_code == 404
+
+
+def test_a_thinking_model_that_runs_out_of_room_is_asked_again(config_file, monkeypatch):
+    client, records, calls = make_client(config_file, monkeypatch, think_models=("seat-c", "clerk-model"))
+    with client:
+        d = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()
+    assert d["council_run"]["status"] == "complete"
+    run = records.runs[d["council_run"]["id"]]
+    market = [x for x in run["seats"] if x["role"] == "Market"][0]
+    assert market["ok"] and market["retried"] and abs(market["cost_usd"] - 0.003) < 1e-9
+    assert run["clerk"]["ok"] and run["clerk"]["retried"]
+    assert [c["max_tokens"] for c in calls if c["model"] == "seat-c"] == [300, 600]
+
+
+def test_a_thinking_model_that_never_answers_says_why(config_file, monkeypatch):
+    import yaml
+    cfg = yaml.safe_load(open(config_file))
+    cfg["limits"]["retryMaxTokens"] = 300  # no more room to retry with
+    open(config_file, "w").write(yaml.safe_dump(cfg))
+    client, _, _ = make_client(config_file, monkeypatch, think_models=("seat-c",))
+    with client:
+        d = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()
+    assert "ran out of room while thinking" in d["choices"][0]["message"]["content"]
+    assert d["council_run"]["status"] == "partial"

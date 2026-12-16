@@ -18,10 +18,3 @@ requestTimeout: 900s
 rateLimits:
   signInPerMinute: 20            # /oauth/ (starting and finishing a Keycloak sign-in)
   allPerMinute: 600              # everything else on chat.<domain>
-
-# The workspace's own key to the model gateway (in librechat-credentials-env), registered by
-# scripts/do/82-workspace-key.sh. Its monthly limit sits inside the platform's own budget
-# (platform/charts/models/values.yaml). Not used by the chart's templates.
-gatewayKey:
-  alias: librechat
-  maxUsd: 100
