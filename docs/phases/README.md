@@ -7,5 +7,6 @@ One write-up per phase of the v0.2 platform, added when the phase passes its exi
 | 1 | v0.2.0 | [Kubernetes cluster on DigitalOcean](phase-1-cluster.md) |
 | 2 | v0.2.1 | [GitOps and HTTPS](phase-2-gitops.md) |
 | 3 | v0.2.2 | [Secrets and sign-in](phase-3-identity.md) |
+| 4 | v0.2.4 | [Model gateway](phase-4-gateway.md) |
 
 How to deploy each phase yourself: [`docs/deploy-do.md`](../deploy-do.md).
