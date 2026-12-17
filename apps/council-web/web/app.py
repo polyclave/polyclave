@@ -50,6 +50,9 @@ class Settings:
         self.session_secret = e.get("SESSION_SECRET", "").encode()
         self.council_url = e.get("COUNCIL_URL", "http://council.council.svc:8000").rstrip("/")
         self.council_key = e.get("COUNCIL_API_KEY", "")
+        # the library service (ADR 0022): folders, their rules, where records sit, saved briefs
+        self.library_url = e.get("LIBRARY_URL", "http://library.library.svc:8000").rstrip("/")
+        self.library_key = e.get("LIBRARY_API_KEY", "")
         self.required_role = e.get("REQUIRED_ROLE", "workspace-user")
         self.session_hours = float(e.get("SESSION_HOURS", "8"))
         self.theme_url = e.get("THEME_URL", "").rstrip("/")
@@ -57,7 +60,7 @@ class Settings:
         self.post_logout_url = e.get("POST_LOGOUT_URL", "").rstrip("/") or f"{self.public_url}/signed-out"
         missing = [k for k, v in {"PUBLIC_URL": self.public_url, "OIDC_ISSUER": self.issuer,
                                   "OIDC_CLIENT_SECRET": self.client_secret, "SESSION_SECRET": self.session_secret,
-                                  "COUNCIL_API_KEY": self.council_key}.items() if not v]
+                                  "COUNCIL_API_KEY": self.council_key, "LIBRARY_API_KEY": self.library_key}.items() if not v]
         if missing:
             raise RuntimeError("missing settings: " + ", ".join(missing))
         if len(self.session_secret) < 32:
@@ -311,19 +314,32 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         if request.headers.get("origin") != s.public_url:
             raise HTTPException(403, "requests must come from this site")
 
-    async def relay(method: str, path: str, sess: dict[str, Any], params: dict[str, Any] | None = None,
-                    body: Any = None) -> JSONResponse:
+    library_headers = {"Authorization": f"Bearer {s.library_key}"}
+    services = {"council": (s.council_url, council_headers), "library": (s.library_url, library_headers)}
+
+    async def call(svc: str, method: str, path: str, sess: dict[str, Any] | None, params: dict[str, Any] | None = None,
+                   body: Any = None) -> tuple[int, Any]:
+        """One call to an internal service; the person comes from the session, never the page."""
+        base, hdrs = services[svc]
         q = {k: v for k, v in (params or {}).items() if v not in (None, "")}
-        q["user"] = person(sess)
-        r = await client.request(method, f"{s.council_url}{path}", params=q, json=body,
-                                 headers=council_headers, timeout=20)
+        if sess is not None:
+            q["user"] = person(sess)
+        try:
+            r = await client.request(method, f"{base}{path}", params=q, json=body, headers=hdrs, timeout=20)
+        except httpx.HTTPError:
+            return 502, {"detail": f"the {svc} service did not answer"}
         try:
             data = r.json()
         except ValueError:
-            data = {"detail": "the council service did not answer"}
+            data = {"detail": f"the {svc} service did not answer"}
         if r.status_code >= 500:
-            return JSONResponse({"detail": "the council service had a problem"}, status_code=502)
-        return JSONResponse(data, status_code=r.status_code)
+            return 502, {"detail": f"the {svc} service had a problem"}
+        return r.status_code, data
+
+    async def relay(svc: str, method: str, path: str, sess: dict[str, Any], params: dict[str, Any] | None = None,
+                    body: Any = None) -> JSONResponse:
+        code, data = await call(svc, method, path, sess, params, body)
+        return JSONResponse(data, status_code=code)
 
     async def body_of(request: Request) -> dict[str, Any]:
         try:
@@ -342,61 +358,90 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
 
     @app.get("/api/library")
     async def library(request: Request):
-        return await relay("GET", "/v1/library", need_session(request))
+        return await relay("library", "GET", "/v1/library", need_session(request))
+
+    @app.get("/api/seats")
+    async def seats(request: Request):
+        need_session(request)
+        return await relay("council", "GET", "/v1/seats", None)
 
     @app.get("/api/runs")
     async def runs(request: Request, limit: int = 30, offset: int = 0, folder: str = "all",
                    tag: str | None = None, q: str | None = None):
-        return await relay("GET", "/v1/runs", need_session(request),
-                           {"limit": max(1, min(limit, 100)), "offset": max(0, offset), "folder": folder[:40],
-                            "tag": (tag or "")[:40], "q": (q or "")[:200]})
+        """A list of records: the library says which ones this person may see in this view, the
+        council gives their summaries, the library adds where each one sits."""
+        sess = need_session(request)
+        code, sel = await call("library", "GET", "/v1/selection", sess, {"folder": folder[:40], "tag": (tag or "")[:40]})
+        if code != 200:
+            return JSONResponse(sel, status_code=code)
+        code, got = await call("council", "POST", "/v1/runs/select", None,
+                               body={"ids": sel["ids"], "q": (q or "")[:200], "limit": max(1, min(limit, 100)),
+                                     "offset": max(0, offset)})
+        if code != 200:
+            return JSONResponse(got, status_code=code)
+        ids = [r["id"] for r in got["runs"]]
+        places = {}
+        if ids:
+            code, lk = await call("library", "POST", "/v1/placements/lookup", sess, body={"ids": ids})
+            places = lk.get("placements", {}) if code == 200 else {}
+        out = []
+        for r in got["runs"]:
+            p = places.get(r["id"])
+            if not p:
+                continue
+            out.append({**r, "folder_id": p["folder_id"], "folder_path": p["path"], "tags": p["tags"],
+                        "archived": p["archived"]})
+        return {"runs": out, "more": got["more"]}
 
     @app.patch("/api/runs")
     async def change_runs(request: Request):
         sess = need_session(request)
         same_site(request)
-        return await relay("PATCH", "/v1/runs", sess, body=await body_of(request))
+        return await relay("library", "PATCH", "/v1/placements", sess, body=await body_of(request))
+
+    async def record_for(sess: dict[str, Any], run_id: str) -> dict[str, Any]:
+        """A record this person may see, with where it sits; 404 otherwise."""
+        rid = an_id(run_id)
+        code, place = await call("library", "GET", f"/v1/placements/{rid}", sess)
+        if code != 200:
+            raise HTTPException(404 if code in (404, 400) else 502, "no such record")
+        code, rec = await call("council", "GET", f"/v1/runs/{rid}", None)
+        if code != 200:
+            raise HTTPException(404 if code == 404 else 502, "no such record")
+        return {**rec, "folder_id": place["folder_id"], "folder_path": place["path"], "tags": place["tags"],
+                "archived": place["archived"], "can_move": place.get("can_move", True)}
 
     @app.get("/api/runs/{run_id}")
     async def one_run(request: Request, run_id: str):
-        sess = need_session(request)
-        r = await relay("GET", f"/v1/runs/{an_id(run_id)}", sess)
-        if r.status_code != 200:
-            raise HTTPException(404 if r.status_code == 404 else 502, "no such record")
-        return r
+        return await record_for(need_session(request), run_id)
 
     @app.post("/api/folders")
     async def new_folder(request: Request):
         sess = need_session(request)
         same_site(request)
-        return await relay("POST", "/v1/folders", sess, body=await body_of(request))
+        return await relay("library", "POST", "/v1/folders", sess, body=await body_of(request))
 
     @app.patch("/api/folders/{folder_id}")
     async def change_folder(request: Request, folder_id: str):
         sess = need_session(request)
         same_site(request)
-        return await relay("PATCH", f"/v1/folders/{an_id(folder_id)}", sess, body=await body_of(request))
-
-    @app.get("/api/folders/{folder_id}/rules")
-    async def folder_rules(request: Request, folder_id: str):
-        sess = need_session(request)
-        return await relay("GET", f"/v1/folders/{'unfiled' if folder_id == 'unfiled' else an_id(folder_id)}/rules", sess)
+        return await relay("library", "PATCH", f"/v1/folders/{an_id(folder_id)}", sess, body=await body_of(request))
 
     @app.get("/api/drafts")
     async def drafts(request: Request, folder: str | None = None):
-        return await relay("GET", "/v1/drafts", need_session(request), {"folder": an_id(folder) if folder else None})
+        return await relay("library", "GET", "/v1/drafts", need_session(request), {"folder": an_id(folder) if folder else None})
 
     @app.post("/api/drafts")
     async def save_draft(request: Request):
         sess = need_session(request)
         same_site(request)
-        return await relay("POST", "/v1/drafts", sess, body=await body_of(request))
+        return await relay("library", "POST", "/v1/drafts", sess, body=await body_of(request))
 
     @app.delete("/api/drafts/{draft_id}")
     async def delete_draft(request: Request, draft_id: str):
         sess = need_session(request)
         same_site(request)
-        return await relay("DELETE", f"/v1/drafts/{an_id(draft_id)}", sess)
+        return await relay("library", "DELETE", f"/v1/drafts/{an_id(draft_id)}", sess)
 
     @app.post("/api/runs")
     async def convene(request: Request):
@@ -411,14 +456,11 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         folder = body.get("folder_id") if isinstance(body.get("folder_id"), str) and body.get("folder_id") else None
         follow = body.get("followUpOf")
         if isinstance(follow, str) and follow:
-            prev = await client.get(f"{s.council_url}/v1/runs/{an_id(follow)}", params={"user": user},
-                                    headers=council_headers, timeout=20)
-            if prev.status_code == 200:
-                rec = prev.json()
-                folder = rec.get("folder_id")  # a follow-up stays in its record's folder, under its rules
-                messages = [m for m in rec.get("brief", []) if m.get("role") in ("user", "assistant")]
-                if (rec.get("clerk") or {}).get("ok"):
-                    messages.append({"role": "assistant", "content": rec["clerk"]["text"]})
+            rec = await record_for(sess, follow)
+            folder = rec.get("folder_id")  # a follow-up stays in its record's folder, under its rules
+            messages = [m for m in rec.get("brief", []) if m.get("role") in ("user", "assistant")]
+            if (rec.get("clerk") or {}).get("ok"):
+                messages.append({"role": "assistant", "content": rec["clerk"]["text"]})
         messages.append({"role": "user", "content": brief})
         tags = body.get("tags") if isinstance(body.get("tags"), list) else []
 

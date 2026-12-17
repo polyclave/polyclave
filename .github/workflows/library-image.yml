@@ -1,0 +1,62 @@
+name: library-image
+# Tests the library service, builds its image, and publishes ghcr.io/polyclave/library:<VERSION>
+# when that version is not published yet. A published version is never overwritten: bump
+# apps/library/VERSION to publish a change. Pull requests only test and build.
+on:
+  push:
+    paths:
+      - apps/library/**
+      - .github/workflows/library-image.yml
+  pull_request:
+    paths:
+      - apps/library/**
+      - .github/workflows/library-image.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  library:
+    runs-on: ubuntu-latest
+    services:
+      # a throwaway database for the folder, tag and archive tests
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: library_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: apps/library
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: tests
+        env:
+          LIBRARY_TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/library_test
+        run: |
+          pip install --quiet --require-hashes --no-deps -r requirements.txt
+          pip install --quiet pytest==9.2.0
+          python -m pytest -q tests
+      - name: build
+        run: |
+          VERSION="$(cat VERSION)"
+          echo "IMAGE=ghcr.io/polyclave/library:$VERSION" >> "$GITHUB_ENV"
+          docker build --pull --build-arg VERSION="$VERSION" -t "ghcr.io/polyclave/library:$VERSION" .
+      - name: publish (new versions only, not from pull requests)
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
+            echo "::notice::$IMAGE is already published and is never overwritten. Bump apps/library/VERSION to publish a change."
+          else
+            docker push "$IMAGE"
+            echo "::notice::published $IMAGE"
+          fi

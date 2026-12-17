@@ -38,6 +38,8 @@ spec:
               value: /etc/council/council.yaml
             - name: GATEWAY_URL
               value: {{ .Values.gatewayUrl }}
+            - name: LIBRARY_URL
+              value: {{ .Values.libraryUrl }}
           envFrom:
             - secretRef:
                 name: council-env

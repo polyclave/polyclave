@@ -1,0 +1,48 @@
+"""The decision records in PostgreSQL. Set COUNCIL_TEST_DATABASE_URL to an empty database you can
+throw away (CI starts one); skipped otherwise."""
+
+import asyncio
+import os
+import uuid
+
+import pytest
+
+from council import app as council_app
+
+DB = os.environ.get("COUNCIL_TEST_DATABASE_URL")
+pytestmark = pytest.mark.skipif(not DB, reason="set COUNCIL_TEST_DATABASE_URL to run the database tests")
+
+
+def run(rid, brief, verdict):
+    return {"id": rid, "user": "web:mars", "status": "complete", "brief": [{"role": "user", "content": brief}],
+            "seats": [{"role": "Architecture", "model": "m-a", "ok": True}],
+            "clerk": {"ok": True, "text": "t", "structure": {"verdict": verdict, "seats": [{"role": "Architecture", "lean": "agree"}]}},
+            "cost_usd": 0.01, "duration_ms": 1000, "service": "test", "rules": {"folder_id": None, "seats": ["Architecture"]}}
+
+
+def test_records_select_and_placement():
+    import psycopg
+    with psycopg.connect(DB, autocommit=True) as conn:
+        conn.execute("DROP TABLE IF EXISTS council_runs CASCADE")
+
+    async def go():
+        rec = council_app.Records(DB)
+        a, b, c = (str(uuid.uuid4()) for _ in range(3))
+        await rec.save(run(a, "Should we use Git?", "Use Git"))
+        await rec.save(run(b, "Which reserve ratio?", "Hold 102%"))
+        await rec.save(run(c, "Hidden", "Not selected"))
+        got, more = await rec.select([a, b], None, 10, 0)
+        assert [x["id"] for x in got] == [b, a] and not more
+        assert got[0]["lean_seats"] == [{"role": "Architecture", "model": "m-a", "lean": "agree"}]
+        got, more = await rec.select([a, b], "reserve", 10, 0)
+        assert [x["id"] for x in got] == [b]
+        got, more = await rec.select([a, b], None, 1, 0)
+        assert len(got) == 1 and more
+        assert {r["run_id"] for r in await rec.unplaced()} == {a, b, c}
+        await rec.mark_placed(a)
+        assert {r["run_id"] for r in await rec.unplaced()} == {b, c}
+        assert (await rec.get(a))["rules"]["seats"] == ["Architecture"]
+        ops = await rec.list(10)
+        assert len(ops) == 3 and all(x["has_verdict"] for x in ops)
+        assert not any(k in x for x in ops for k in ("brief", "verdict", "leans"))  # no text for the scripts
+    asyncio.run(go())

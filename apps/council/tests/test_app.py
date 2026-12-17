@@ -51,6 +51,15 @@ class MemoryRecords:
     async def get(self, run_id):
         return self.runs.get(run_id)
 
+    async def mark_placed(self, run_id):
+        self.runs[run_id]["placed"] = True
+
+    async def unplaced(self, limit=100):
+        return []
+
+    async def select(self, ids, q, limit, offset):
+        return [{"id": i} for i in ids if i in self.runs][offset:offset + limit], False
+
 
 def gateway(fail_models=(), think_models=(), junk_structure_once=False, no_response_format=False):
     calls = []
@@ -87,7 +96,7 @@ def gateway(fail_models=(), think_models=(), junk_structure_once=False, no_respo
     return httpx.MockTransport(handler), calls
 
 
-def make_client(config_file, monkeypatch, records=None, fail_models=(), think_models=(), **gw):
+def make_client(config_file, monkeypatch, records=None, fail_models=(), think_models=(), library=None, **gw):
     monkeypatch.setenv("COUNCIL_CONFIG", config_file)
     monkeypatch.setenv("COUNCIL_API_KEY", KEY)
     monkeypatch.setenv("GATEWAY_KEY", "gw-key")
@@ -97,6 +106,15 @@ def make_client(config_file, monkeypatch, records=None, fail_models=(), think_mo
     settings = council_app.Settings.__new__(council_app.Settings)
     settings.api_key, settings.gateway_url, settings.gateway_key, settings.database_url = KEY, "http://gateway", "gw-key", ""
     settings.config = council_app.load_config(config_file)
+    settings.library_url, settings.library_key = "http://library", ("lib-key" if library else "")
+    if library:  # a fake library service next to the fake gateway
+        gw_transport = transport
+
+        def both(request):
+            if request.url.host == "library":
+                return library(request)
+            return gw_transport.handle_request(request)
+        transport = httpx.MockTransport(both)
     records = records or MemoryRecords()
     app = council_app.create_app(settings=settings, records=records, transport=transport)
     return TestClient(app), records, calls
@@ -280,3 +298,56 @@ def test_structure_without_response_format_support(config_file, monkeypatch):
     with client:
         run_id = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()["council_run"]["id"]
     assert records.runs[run_id]["clerk"]["structure"]["verdict"] == "Use Git for docs."
+
+
+def test_a_folder_s_rules_from_the_library_decide_the_seats(config_file, monkeypatch):
+    seen = {"placed": []}
+
+    def library(request):
+        assert request.headers["authorization"] == "Bearer lib-key"
+        if request.url.path.endswith("/rules"):
+            assert request.url.params["user"] == "web:mars"
+            if "aaaaaaaa" in request.url.path:
+                return httpx.Response(403, json={"detail": "you cannot convene the council in that folder"})
+            return httpx.Response(200, json={"folder_id": "11111111-1111-4111-8111-111111111111", "path": "Tensor",
+                                             "roles": ["Architecture", "Red team"], "zero_retention": False, "confidential": False})
+        if request.url.path == "/v1/placements":
+            seen["placed"] += json.loads(request.content)
+            return httpx.Response(200, json={"placed": 1})
+        return httpx.Response(404)
+
+    client, records, calls = make_client(config_file, monkeypatch, library=library)
+    folder = "11111111-1111-4111-8111-111111111111"
+    with client:
+        r = client.post("/v1/runs", headers=AUTH, json={"messages": BRIEF["messages"], "user": "web:mars", "folder_id": folder,
+                                                        "tags": ["q1"]})
+        assert r.status_code == 200
+        refused = client.post("/v1/runs", headers=AUTH, json={"messages": BRIEF["messages"], "user": "web:mars",
+                                                              "folder_id": "aaaaaaaa-1111-4111-8111-111111111111"})
+        assert refused.status_code == 403 and "cannot convene" in refused.json()["detail"]
+        seats = client.get("/v1/seats", headers=AUTH).json()
+    models = {c["model"] for c in calls if c["model"].startswith("seat-")}
+    assert {"seat-a", "seat-b"} <= models and "seat-c" not in models
+    run = next(iter(records.runs.values()))
+    assert run["rules"]["seats"] == ["Architecture", "Red team"] and run["rules"]["path"] == "Tensor"
+    assert run["placed"] is True
+    assert seen["placed"][0]["folder_id"] == folder and seen["placed"][0]["tags"] == ["q1"] and seen["placed"][0]["owner"] == "web:mars"
+    assert [x["role"] for x in seats["seats"]] == ["Architecture", "Red team", "Market"]
+
+
+def test_without_a_library_runs_go_on_and_folders_are_refused(config_file, monkeypatch):
+    client, records, calls = make_client(config_file, monkeypatch)
+    with client:
+        ok = client.post("/v1/runs", headers=AUTH, json={"messages": BRIEF["messages"], "user": "u"})
+        assert ok.status_code == 200
+        no = client.post("/v1/runs", headers=AUTH, json={"messages": BRIEF["messages"], "user": "u",
+                                                         "folder_id": "11111111-1111-4111-8111-111111111111"})
+        assert no.status_code == 503
+    assert all(r.get("placed") is None for r in records.runs.values())
+
+
+def test_apply_constraints():
+    seats = [{"role": "A", "keeps": "nothing"}, {"role": "B", "keeps": "55 days"}, {"role": "C", "keeps": "nothing"}]
+    assert council_app.apply_constraints(seats, {"roles": None, "zero_retention": False})["seats"] == ["A", "B", "C"]
+    r = council_app.apply_constraints(seats, {"roles": ["A", "B"], "zero_retention": True})
+    assert r["seats"] == ["A"] and r["limited"]

@@ -31,7 +31,7 @@ def token(claims):
 
 
 def make(monkeypatch, roles=("workspace-user",)):
-    seen = {"council": []}
+    seen = {"council": [], "library": []}
 
     def handler(req: httpx.Request) -> httpx.Response:
         url = str(req.url)
@@ -57,17 +57,33 @@ def make(monkeypatch, roles=("workspace-user",)):
             if req.url.path == "/v1/runs":
                 return httpx.Response(200, json={"runs": []})
             if req.url.path == "/v1/runs/11111111-2222-4333-8444-555555555555":
-                assert req.url.params["user"] == "web:raj"
                 return httpx.Response(200, json={"brief": [{"role": "user", "content": "first"}],
-                                                 "clerk": {"ok": True, "text": "summary one"}, "folder_id": "f-1"})
-            if req.url.path in ("/v1/library", "/v1/folders", "/v1/drafts") or req.url.path.startswith("/v1/folders/"):
-                return httpx.Response(200, json={"ok": True, "user": req.url.params.get("user")})
+                                                 "clerk": {"ok": True, "text": "summary one"}})
+            if req.url.path == "/v1/runs/select":
+                body = json.loads(req.content)
+                return httpx.Response(200, json={"runs": [{"id": i, "verdict": "v"} for i in body["ids"]], "more": False})
+            if req.url.path == "/v1/seats":
+                return httpx.Response(200, json={"seats": [{"role": "A", "keeps": "nothing"}]})
             return httpx.Response(404, json={"detail": "no such run"})
+        if req.url.host == "library":
+            assert req.headers["authorization"] == "Bearer library-key"
+            seen["library"].append((req.method, req.url.path, req.url.params.get("user")))
+            if req.url.path == f"/v1/placements/11111111-2222-4333-8444-555555555555":
+                return httpx.Response(200, json={"folder_id": "f-1", "path": "Tensor", "tags": ["t"], "archived": False})
+            if req.url.path.startswith("/v1/placements/") and req.method == "GET":
+                return httpx.Response(404, json={"detail": "no such record"})
+            if req.url.path == "/v1/selection":
+                return httpx.Response(200, json={"ids": ["r-visible", "r-gone"]})
+            if req.url.path == "/v1/placements/lookup":
+                return httpx.Response(200, json={"placements": {"r-visible": {"folder_id": None, "path": "Unfiled", "tags": [],
+                                                                              "archived": False}}})
+            return httpx.Response(200, json={"ok": True, "user": req.url.params.get("user")})
         return httpx.Response(500)
 
     s = webapp.Settings({"PUBLIC_URL": PUBLIC, "OIDC_ISSUER": ISSUER, "OIDC_CLIENT_SECRET": "web-secret",
                          "SESSION_SECRET": "x" * 64, "COUNCIL_URL": "http://council:8000",
-                         "COUNCIL_API_KEY": "council-key", "THEME_URL": "https://app.example.com/theme"})
+                         "COUNCIL_API_KEY": "council-key", "THEME_URL": "https://app.example.com/theme",
+                         "LIBRARY_URL": "http://library:8000", "LIBRARY_API_KEY": "library-key"})
     app = webapp.create_app(s, transport=httpx.MockTransport(handler), jwks_client=FakeJwks())
     return TestClient(app, base_url=PUBLIC), seen
 
@@ -167,8 +183,15 @@ def test_folder_calls_carry_the_signed_in_person_and_changes_need_this_site(monk
     assert client.post("/api/folders", json={"name": "Tensor"}, headers={"origin": PUBLIC}).json()["user"] == "web:raj"
     assert client.patch("/api/runs", json={"ids": []}).status_code == 403
     assert client.patch("/api/folders/not-an-id", json={}, headers={"origin": PUBLIC}).status_code == 404
-    method, path, _ = seen["council"][-1]
-    assert (method, path) == ("POST", "/v1/folders")
+    method, path, who = seen["library"][-1]
+    assert (method, path, who) == ("POST", "/v1/folders", "web:raj")
+    # a list: the library's selection, the council's summaries, only records the library places
+    listed = client.get("/api/runs?folder=all").json()["runs"]
+    assert [r["id"] for r in listed] == ["r-visible"] and listed[0]["folder_path"] == "Unfiled"
+    # a record the library does not let this person see is not fetched from the council
+    n = len(seen["council"])
+    assert client.get("/api/runs/99999999-2222-4333-8444-555555555555").status_code == 404
+    assert len(seen["council"]) == n
     for page in ("/new", "/folders/11111111-2222-4333-8444-555555555555/settings", "/folders/all", "/folders/unfiled"):
         assert client.get(page).status_code == 200
 
@@ -186,11 +209,11 @@ def test_sign_out_ends_the_keycloak_session(monkeypatch):
 
 def test_logout_lands_on_the_shared_signed_out_page():
     s = webapp.Settings({"PUBLIC_URL": PUBLIC, "OIDC_ISSUER": ISSUER, "OIDC_CLIENT_SECRET": "x",
-                          "SESSION_SECRET": "s" * 40, "COUNCIL_API_KEY": "k",
+                          "SESSION_SECRET": "s" * 40, "COUNCIL_API_KEY": "k", "LIBRARY_API_KEY": "l",
                           "POST_LOGOUT_URL": "https://app.example.com/signed-out"})
     assert s.post_logout_url == "https://app.example.com/signed-out"
     s2 = webapp.Settings({"PUBLIC_URL": PUBLIC, "OIDC_ISSUER": ISSUER, "OIDC_CLIENT_SECRET": "x",
-                           "SESSION_SECRET": "s" * 40, "COUNCIL_API_KEY": "k"})
+                           "SESSION_SECRET": "s" * 40, "COUNCIL_API_KEY": "k", "LIBRARY_API_KEY": "l"})
     assert s2.post_logout_url == PUBLIC + "/signed-out"
 
 

@@ -19,6 +19,7 @@ import os
 import time
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Any, AsyncIterator
 
 import httpx
@@ -26,7 +27,6 @@ import yaml
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from .library import LIBRARY_SCHEMA, Library, Refused, clean_tags
 
 log = logging.getLogger("council")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
@@ -67,6 +67,9 @@ class Settings:
         self.gateway_url = os.environ.get("GATEWAY_URL", "http://litellm.models.svc:4000").rstrip("/")
         self.gateway_key = os.environ.get("GATEWAY_KEY", "")
         self.database_url = os.environ.get("DATABASE_URL", "")
+        # the library service (ADR 0022): folders, their rules, and where each record sits
+        self.library_url = os.environ.get("LIBRARY_URL", "http://library.library.svc:8000").rstrip("/")
+        self.library_key = os.environ.get("LIBRARY_API_KEY", "")
         self.config = load_config()
         if not self.api_key or not self.gateway_key:
             raise RuntimeError("COUNCIL_API_KEY and GATEWAY_KEY must be set")
@@ -88,6 +91,12 @@ CREATE TABLE IF NOT EXISTS council_runs (
   service      text NOT NULL
 );
 CREATE INDEX IF NOT EXISTS council_runs_created_at ON council_runs (created_at DESC);
+-- the folder rules that applied to the run (a copy kept with the record)
+ALTER TABLE council_runs ADD COLUMN IF NOT EXISTS rules jsonb;
+-- whether the library has been told where the record sits (ADR 0022). Records from before the
+-- library were moved there by 66-move-folders-to-library.sh, so they start as placed.
+ALTER TABLE council_runs ADD COLUMN IF NOT EXISTS placed boolean NOT NULL DEFAULT true;
+ALTER TABLE council_runs ALTER COLUMN placed SET DEFAULT false;
 """
 
 
@@ -107,7 +116,6 @@ class Records:
             return
         async with await self._conn() as conn:
             await conn.execute(SCHEMA)
-            await conn.execute(LIBRARY_SCHEMA)
             await conn.commit()
         self.ready = True
 
@@ -121,12 +129,57 @@ class Records:
         async with await self._conn() as conn:
             await conn.execute(
                 "INSERT INTO council_runs (id, user_ref, status, brief, seats, clerk, cost_usd, duration_ms, service,"
-                " folder_id, tags, rules) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                " rules, placed) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false)",
                 (run["id"], run.get("user"), run["status"], Jsonb(run["brief"]), Jsonb(run["seats"]),
                  Jsonb(run["clerk"]), run["cost_usd"], run["duration_ms"], run["service"],
-                 (run.get("rules") or {}).get("folder_id"), run.get("tags") or [],
                  Jsonb(run["rules"]) if run.get("rules") else None))
             await conn.commit()
+
+    async def mark_placed(self, run_id: str) -> None:
+        async with await self._conn() as conn:
+            await conn.execute("UPDATE council_runs SET placed = true WHERE id = %s", (run_id,))
+            await conn.commit()
+
+    async def unplaced(self, limit: int = 100) -> list[dict[str, Any]]:
+        """Records the library has not been told about yet (it was down when they were kept)."""
+        await self.ensure_schema()
+        async with await self._conn() as conn:
+            cur = await conn.execute(
+                "SELECT id, user_ref, created_at, cost_usd, clerk->'structure'->>'verdict', rules->>'folder_id'"
+                " FROM council_runs WHERE NOT placed ORDER BY created_at LIMIT %s", (limit,))
+            rows = await cur.fetchall()
+        return [{"run_id": str(r[0]), "owner": r[1], "created_at": r[2].isoformat(), "cost_usd": float(r[3]),
+                 "verdict": r[4], "folder_id": r[5], "tags": []} for r in rows]
+
+    async def select(self, ids: list[str], q: str | None, limit: int, offset: int) -> tuple[list[dict[str, Any]], bool]:
+        """Summaries of these records, newest first, optionally searched by brief and verdict. Which
+        ids a person may see is the library's answer; this only reads the records."""
+        await self.ensure_schema()
+        if not ids:
+            return [], False
+        where, args = ["id = ANY(%s::uuid[])"], [ids]
+        if q:
+            like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            where.append("(brief::text ILIKE %s OR coalesce(clerk->'structure'->>'verdict', '') ILIKE %s)")
+            args += [like, like]
+        async with await self._conn() as conn:
+            cur = await conn.execute(
+                "SELECT id, created_at, status, jsonb_array_length(seats),"
+                " (SELECT count(*) FROM jsonb_array_elements(seats) s WHERE s->>'ok' = 'true'),"
+                " cost_usd, duration_ms, user_ref, clerk->'structure', brief,"
+                " (SELECT jsonb_object_agg(s->>'role', s->>'model') FROM jsonb_array_elements(seats) s)"
+                " FROM council_runs WHERE " + " AND ".join(where) + " ORDER BY created_at DESC LIMIT %s OFFSET %s",
+                (*args, limit + 1, offset))
+            rows = await cur.fetchall()
+        out = []
+        for r in rows[:limit]:
+            d = summarize_row(r[:10])
+            models = r[10] or {}
+            # which seat each colored bar is, for the label shown on hover
+            d["lean_seats"] = [{"role": role, "model": models.get(role), "lean": lean}
+                               for role, lean in zip(d.pop("lean_roles"), d["leans"])]
+            out.append(d)
+        return out, len(rows) > limit
 
     async def list(self, limit: int) -> list[dict[str, Any]]:
         await self.ensure_schema()
@@ -137,21 +190,29 @@ class Records:
                 " cost_usd, duration_ms, user_ref, clerk->'structure', brief"
                 " FROM council_runs ORDER BY created_at DESC LIMIT %s", (limit,))
             rows = await cur.fetchall()
-        return [summarize_row(r) for r in rows]
+        # for the operator scripts: no brief or verdict text, because the council does not know which
+        # records sit in private folders (the library does)
+        out = []
+        for r in rows:
+            x = summarize_row(r)
+            x["has_verdict"] = bool(x.pop("verdict"))
+            for k in ("brief", "leans", "lean_roles"):
+                x.pop(k)
+            out.append(x)
+        return out
 
     async def get(self, run_id: str) -> dict[str, Any] | None:
         await self.ensure_schema()
         async with await self._conn() as conn:
             cur = await conn.execute(
                 "SELECT id, created_at, user_ref, status, brief, seats, clerk, cost_usd, duration_ms, service,"
-                " folder_id, tags, archived_at, rules FROM council_runs WHERE id = %s", (run_id,))
+                " rules FROM council_runs WHERE id = %s", (run_id,))
             r = await cur.fetchone()
         if not r:
             return None
         return {"id": str(r[0]), "created_at": r[1].isoformat(), "user": r[2], "status": r[3], "brief": r[4],
                 "seats": r[5], "clerk": r[6], "cost_usd": float(r[7]), "duration_ms": r[8], "service": r[9],
-                "folder_id": str(r[10]) if r[10] else None, "tags": list(r[11] or []), "archived": r[12] is not None,
-                "rules": r[13]}
+                "rules": r[10]}
 
 
 def summarize_row(r: tuple) -> dict[str, Any]:
@@ -346,12 +407,70 @@ def seat_section(r: dict[str, Any]) -> str:
     return f"### {r['role']} · `{r['model']}`\n\n{body}\n\n"
 
 
+# ------------------------------------------------------------------ the library service (ADR 0022)
+
+class LibraryRefused(Exception):
+    def __init__(self, status: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status, self.detail = status, detail
+
+
+class LibraryClient:
+    """Asks the library for a folder's rules, and tells it where each new record sits."""
+
+    def __init__(self, settings: Settings, client: httpx.AsyncClient) -> None:
+        self.s, self.client = settings, client
+
+    def _headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.s.library_key}"}
+
+    async def rules(self, user: str | None, folder: str | None) -> dict[str, Any]:
+        # Unfiled always has the default rules: a brief there runs even while the library restarts
+        # (the record is filed when it is back, by reconcile)
+        if not folder or folder == "unfiled":
+            return {"folder_id": None, "path": "Unfiled", "roles": None, "zero_retention": False, "confidential": False}
+        if not self.s.library_key:
+            raise LibraryRefused(503, "folders are not set up (no library key)")
+        try:
+            r = await self.client.get(f"{self.s.library_url}/v1/folders/{folder}/rules",
+                                      params={"user": user or ""}, headers=self._headers(), timeout=15)
+        except httpx.HTTPError as e:
+            raise LibraryRefused(503, f"the library did not answer ({type(e).__name__})")
+        if r.status_code != 200:
+            try:
+                detail = r.json().get("detail", "refused")
+            except ValueError:
+                detail = "refused"
+            raise LibraryRefused(r.status_code if r.status_code < 500 else 503, detail)
+        return r.json()
+
+    async def place(self, rows: list[dict[str, Any]]) -> bool:
+        if not self.s.library_key or not rows:
+            return False
+        try:
+            r = await self.client.post(f"{self.s.library_url}/v1/placements", json=rows, headers=self._headers(), timeout=15)
+            return r.status_code == 200
+        except httpx.HTTPError:
+            return False
+
+
+def apply_constraints(seats: list[dict[str, Any]], c: dict[str, Any]) -> dict[str, Any]:
+    """The seats a brief may reach under a folder's constraints: the roles it allows, and, with
+    zero-retention, only seats whose provider keeps nothing. The council enforces this."""
+    allowed = [s["role"] for s in seats if c.get("roles") is None or s["role"] in c["roles"]]
+    if c.get("zero_retention"):
+        keeps = {s["role"]: s.get("keeps") for s in seats}
+        allowed = [r for r in allowed if keeps.get(r) == "nothing"]
+    return {**c, "seats": allowed, "limited": len(allowed) < len(seats)}
+
+
 class Council:
     def __init__(self, settings: Settings, records: Records, client: httpx.AsyncClient) -> None:
         self.s = settings
         self.records = records
         self.client = client
         self.slots = asyncio.Semaphore(settings.config["limits"]["concurrentRuns"])
+        self.library = LibraryClient(settings, client)
 
     def check_brief(self, convo: list[dict[str, Any]]) -> None:
         if not any(m.get("role") == "user" and _text_of(m).strip() for m in convo):
@@ -463,9 +582,37 @@ class Council:
         except Exception as e:  # the answer still reaches the person; the footer says it was not stored
             log.error("run %s: decision record not stored: %s", run_id, type(e).__name__)
             run["stored"] = False
+        if run["stored"]:
+            # tell the library where the record sits; if it cannot be reached, the reconciler retries
+            placed = await self.library.place([{
+                "run_id": run_id, "owner": user, "folder_id": (rules or {}).get("folder_id"), "tags": tags or [],
+                "created_at": datetime.now(timezone.utc).isoformat(), "cost_usd": run["cost_usd"],
+                "verdict": (structure or {}).get("verdict")}])
+            if placed:
+                try:
+                    await self.records.mark_placed(run_id)
+                except Exception as e:
+                    log.warning("run %s: placed in the library, not marked here: %s", run_id, type(e).__name__)
         log.info("run %s: %s, %d/%d seats, clerk %s, $%.4f, %.1fs", run_id, run["status"], answered, len(seats),
                  "ok" if clerk["ok"] else "failed", cost, run["duration_ms"] / 1000)
         yield "done", run
+
+
+async def reconcile(council: "Council", records: Records, every: float = 300) -> None:
+    """Tells the library about records it missed (it was down when they were kept), every 5 minutes.
+    Until then those records are not listed anywhere, which is the safe side."""
+    while True:
+        try:
+            rows = await records.unplaced()
+            if rows and await council.library.place(rows):
+                for r in rows:
+                    await records.mark_placed(r["run_id"])
+                log.info("reconciled %d record(s) with the library", len(rows))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # try again next time
+            log.warning("reconcile with the library failed: %s", type(e).__name__)
+        await asyncio.sleep(every)
 
 
 # ------------------------------------------------------------------ HTTP API (OpenAI-compatible)
@@ -481,9 +628,11 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
         state["records"] = records or Records(s.database_url)
         state["client"] = httpx.AsyncClient(transport=transport) if transport else httpx.AsyncClient()
         state["council"] = Council(s, state["records"], state["client"])
-        state["library"] = Library(state["records"])
         log.info("council %s ready: %d seats, clerk %s", VERSION, len(s.config["seats"]), s.config["clerk"]["model"])
+        task = asyncio.create_task(reconcile(state["council"], state["records"])) if s.library_key else None
         yield
+        if task:
+            task.cancel()
         await state["client"].aclose()
 
     app = FastAPI(title="Polyclave council", version=VERSION, lifespan=lifespan,
@@ -516,25 +665,11 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
             {"id": "council", "object": "model", "created": now, "owned_by": "polyclave"},
             {"id": "clerk", "object": "model", "created": now, "owned_by": "polyclave"}]}
 
-    # ---- folders, tags, archive, saved briefs (Phase 7.0). Callers holding the key say who the
-    # person is with ?user= (the front end passes web:<username>); the rules are applied for them.
-
-    def library() -> Library:
-        return state["library"]
+    # ---- records for the front end. Which records a person may see is the library's answer
+    # (ADR 0022); callers holding this key are trusted to have asked it.
 
     def seats_cfg() -> list[dict[str, Any]]:
         return state["settings"].config["seats"]
-
-    def roles() -> list[str]:
-        return [s["role"] for s in seats_cfg()]
-
-    def who(user: str | None) -> str | None:
-        return user if isinstance(user, str) and user else None
-
-    def need_user(user: str | None) -> str:
-        if not who(user):
-            raise HTTPException(400, "say who is asking (user)")
-        return user  # type: ignore[return-value]
 
     async def json_body(request: Request) -> dict[str, Any]:
         try:
@@ -545,79 +680,54 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
             raise HTTPException(400, "body must be a JSON object")
         return body
 
-    @app.exception_handler(Refused)
-    async def refused(request: Request, exc: Refused):
+    @app.exception_handler(LibraryRefused)
+    async def library_refused(request: Request, exc: LibraryRefused):
         return JSONResponse({"detail": exc.detail}, status_code=exc.status)
 
-    @app.get("/v1/library")
-    async def overview(request: Request, user: str | None = None):
+    @app.get("/v1/seats")
+    async def seats(request: Request):
+        """The seats and the clerk, so a page can show which seats a folder's rules leave in."""
         authorize(request)
-        return await library().overview(who(user), seats_cfg())
-
-    @app.post("/v1/folders")
-    async def create_folder(request: Request, user: str | None = None):
-        authorize(request)
-        return await library().create_folder(need_user(user), await json_body(request), roles())
-
-    @app.patch("/v1/folders/{fid}")
-    async def update_folder(request: Request, fid: str, user: str | None = None):
-        authorize(request)
-        try:
-            uuid.UUID(fid)
-        except ValueError:
-            raise HTTPException(404, "no such folder")
-        return await library().update_folder(need_user(user), fid, await json_body(request), roles())
-
-    @app.get("/v1/folders/{fid}/rules")
-    async def folder_rules(request: Request, fid: str, user: str | None = None):
-        authorize(request)
-        return await library().rules_for(who(user), None if fid == "unfiled" else fid, seats_cfg())
+        cfg = state["settings"].config
+        return {"seats": [{"role": x["role"], "model": x["model"], "color": x.get("color"), "keeps": x.get("keeps")}
+                          for x in cfg["seats"]],
+                "clerk": {"model": cfg["clerk"]["model"]}}
 
     @app.get("/v1/runs")
-    async def list_runs(request: Request, limit: int = 20, offset: int = 0, folder: str = "all",
-                        tag: str | None = None, q: str | None = None, user: str | None = None):
+    async def list_runs(request: Request, limit: int = 20):
+        """The latest records, for the operator scripts (84, 85, 86): counts, costs and times, no text."""
         authorize(request)
-        if folder not in ("all", "unfiled", "archive"):
-            try:
-                uuid.UUID(folder)
-            except ValueError:
-                raise HTTPException(404, "no such folder")
-        return await library().list_runs(who(user), folder, (tag or "").strip() or None, (q or "").strip()[:200] or None,
-                                         max(1, min(limit, 100)), max(0, offset))
+        return {"runs": await state["records"].list(max(1, min(limit, 100)))}
 
-    @app.patch("/v1/runs")
-    async def update_runs(request: Request, user: str | None = None):
-        """Move, tag, archive or restore several records at once."""
+    @app.post("/v1/runs/select")
+    async def select_runs(request: Request):
+        """Summaries of the given records (the library's selection), newest first, searchable."""
         authorize(request)
-        return await library().update_runs(need_user(user), await json_body(request))
+        body = await json_body(request)
+        ids = body.get("ids") or []
+        if not isinstance(ids, list) or len(ids) > 20000:
+            raise HTTPException(400, "ids: a list of record ids")
+        try:
+            ids = [str(uuid.UUID(str(i))) for i in ids]
+        except ValueError:
+            raise HTTPException(400, "ids: not record ids")
+        q = str(body.get("q") or "").strip()[:200] or None
+        limit = max(1, min(int(body.get("limit") or 30), 100))
+        offset = max(0, int(body.get("offset") or 0))
+        runs, more = await state["records"].select(ids, q, limit, offset)
+        return {"runs": runs, "more": more}
 
     @app.get("/v1/runs/{run_id}")
-    async def get_run(request: Request, run_id: str, user: str | None = None):
+    async def get_run(request: Request, run_id: str):
         authorize(request)
         try:
             uuid.UUID(run_id)
         except ValueError:
             raise HTTPException(404, "no such run")
         run = await state["records"].get(run_id)
-        if not run or not await library().run_visible(who(user), run):
+        if not run:
             raise HTTPException(404, "no such run")
         return run
-
-    @app.get("/v1/drafts")
-    async def drafts(request: Request, user: str | None = None, folder: str | None = None):
-        authorize(request)
-        return {"drafts": await library().drafts(need_user(user), folder or None)}
-
-    @app.post("/v1/drafts")
-    async def save_draft(request: Request, user: str | None = None):
-        authorize(request)
-        return await library().save_draft(need_user(user), await json_body(request))
-
-    @app.delete("/v1/drafts/{did}")
-    async def delete_draft(request: Request, did: str, user: str | None = None):
-        authorize(request)
-        await library().delete_draft(need_user(user), did)
-        return {"deleted": did}
 
     @app.post("/v1/runs")
     async def new_run(request: Request):
@@ -638,11 +748,12 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
                 folder = str(uuid.UUID(str(folder)))
             except ValueError:
                 raise HTTPException(404, "no such folder")
-        # the folder's rules decide which seats may read this brief; the record keeps a copy
-        rules = await library().rules_for(user, folder, seats_cfg())
+        # the folder's rules (from the library) decide which seats may read this brief; the record
+        # keeps a copy
+        rules = apply_constraints(seats_cfg(), await council.library.rules(user, folder))
         if not rules["seats"]:
             raise HTTPException(400, "no seat may answer in that folder; change its settings")
-        tags = clean_tags(body.get("tags"))[:12]
+        tags = [str(t)[:32] for t in (body.get("tags") or []) if isinstance(t, str) and t.strip()][:12]
         if council.slots.locked():
             raise HTTPException(429, "the council is busy with other runs; try again in a minute")
 

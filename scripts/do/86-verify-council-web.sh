@@ -67,7 +67,7 @@ req = urllib.request.Request(os.environ["COUNCIL_URL"] + "/v1/runs?limit=100",
                              headers={"Authorization": "Bearer " + os.environ["COUNCIL_API_KEY"]})
 runs = json.load(urllib.request.urlopen(req, timeout=20))["runs"]
 web = [r for r in runs if (r.get("user") or "").startswith("web:")]
-print(json.dumps({"web": len(web), "withVerdict": sum(1 for r in web if r.get("verdict")),
+print(json.dumps({"web": len(web), "withVerdict": sum(1 for r in web if r.get("has_verdict")),
                   "complete": sum(1 for r in web if r.get("status") == "complete")}))
 PY
 )"

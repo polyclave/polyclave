@@ -6,9 +6,8 @@ To the workspace (LibreChat) it looks like one OpenAI-compatible model, `council
 
 | Path | What it is |
 | --- | --- |
-| `council/app.py` | The service (FastAPI): `/v1/chat/completions` (`council` and `clerk`, for LibreChat), `POST /v1/runs` (a run as a stream of events, for the council front end), `/v1/models`, `GET /v1/runs`, `/v1/runs/{id}`, `/healthz`, `/readyz` |
-| `council/library.py` | Folders, tags, archive and saved briefs (Phase 7.0): the rules, and their tables |
-| `tests/` | Tests with a fake gateway: `python -m pytest -q tests`. The folder tests also need a throwaway PostgreSQL database: set `COUNCIL_TEST_DATABASE_URL` (CI starts one) |
+| `council/app.py` | The service (FastAPI): `/v1/chat/completions` (`council` and `clerk`, for LibreChat), `POST /v1/runs` (a run as a stream of events, for the council front end), `/v1/models`, `/v1/seats`, `GET /v1/runs`, `POST /v1/runs/select`, `/v1/runs/{id}`, `/healthz`, `/readyz` |
+| `tests/` | Tests with a fake gateway: `python -m pytest -q tests`. The record tests also need a throwaway PostgreSQL database: set `COUNCIL_TEST_DATABASE_URL` (CI starts one) |
 | `requirements.in` / `requirements.txt` | Direct dependencies / every package pinned with its hash |
 | `Dockerfile` | Image `ghcr.io/polyclave/council:<VERSION>`, built from our mirrored Python image, non-root |
 | `VERSION` | The image version. Bump it to publish a new image: CI never overwrites a published version |
@@ -25,28 +24,21 @@ The seats, their roles and the clerk's instructions are configuration, not code:
 
 Limits (in `council.yaml`): tokens per seat and for the clerk, the time a model may take, the longest brief, and how many runs may go at once (more are refused with 429).
 
-## Folders, tags and archive
+## Folders: the library service
 
-Phase 7.0; the decision is [ADR 0021](../../adr/0021-folders.md). Callers holding the council key say who the person is with `?user=` (the front end sets `web:<username>` from the signed-in session; the browser never chooses it). Without it, only shared folders and Unfiled records are visible.
+Since Phase 7.1 step 1 ([ADR 0022](../../adr/0022-service-boundaries.md)) folders, their rules, where each record sits, tags, the archive and saved briefs belong to the library service ([`apps/library`](../library/)), in its own database. The council keeps only what it convenes and records. What the rules mean is in [ADR 0021](../../adr/0021-folders.md).
 
-- **Folders** nest up to 10 deep. A folder is **private** (its owner only) or **shared** (every member); a folder inside a private one is seen only by those who see every folder above it. Records without a folder are **Unfiled** and visible to every member, as before 7.0, and LibreChat's runs land there.
-- **Seat rules.** A folder can name the seats allowed to read briefs convened in it, and can require **zero-retention seats only** (seats whose provider keeps nothing, `keeps: nothing` in `council.yaml`). Folders inside inherit the rules and can only narrow them: the seats allowed are the intersection along the path. `POST /v1/runs` with `folder_id` convenes only those seats, follow-ups included, and the record keeps a copy of the rules that applied (`rules`).
-- **Confidential.** In a confidential folder, and below it, only the folder's owner files records, moves them out or creates folders. Only a folder's owner changes its settings, confidential or not.
-- **Moving records:** any member who sees a record can move it, except that only its author moves it from where everyone sees it into a private folder, and only a confidential folder's owner moves records out of it.
-- **Tags:** up to 12 free-form tags per record, to filter by.
-- **Archive:** folders and records can be archived and restored. Nothing is deleted. Archiving a folder hides everything inside it.
-- **Saved briefs (drafts):** a brief not yet convened, kept in a folder, seen only by its author.
+- **Before a run** in a folder, the council asks the library for that folder's constraints for this person (`GET /v1/folders/{id}/rules?user=`) and convenes only the seats they allow: the roles named, and with zero-retention only seats with `keeps: nothing`. A folder the person may not use is refused with the library's answer (404 or 403). If the library cannot be reached, briefs in folders are refused (503); briefs to Unfiled run under the default rules.
+- **After a run**, the council files the record in the library (folder, tags, owner, cost, verdict) and marks it filed (`placed`). A background pass every five minutes files any record that was missed. Filing twice changes nothing.
+- **Lists**: the front end asks the library which records to show, then `POST /v1/runs/select` with those ids (and any search text) for their summaries. `GET /v1/runs/{id}` does not check who may see a record: the front end asks the library first.
+- **Settings:** `LIBRARY_URL` (default `http://library.library.svc:8000`) and `LIBRARY_API_KEY` (in `council-env`).
 
 | Endpoint | What it does |
 | --- | --- |
-| `GET /v1/library` | The folders the person can see, with their color, rules, counts, this month's runs and cost and latest verdict; the tags; the seats; this month's totals |
-| `POST /v1/folders`, `PATCH /v1/folders/{id}` | Create a folder; change its name, place, visibility, seats, zero-retention, confidential, `archived` |
-| `GET /v1/folders/{id}/rules` | The seats a brief convened there may reach (`unfiled` for Unfiled) |
-| `GET /v1/runs?folder=&tag=&q=&limit=&offset=` | Records: `all`, `unfiled`, `archive` or a folder id (with its sub-folders); by tag; searching brief and verdict |
-| `PATCH /v1/runs` | Several records at once: `folder_id` (move; `null` for Unfiled), `add_tags`, `remove_tags`, `archived` |
-| `GET/POST /v1/drafts`, `DELETE /v1/drafts/{id}` | Saved briefs |
+| `GET /v1/seats` | The seats: role, model, color, what the provider keeps |
+| `POST /v1/runs/select` | `{ids, q, limit, offset}`: summaries of those records, newest first, searching brief and verdict |
 
-Tables, made on start if missing: `council_folders`, `council_drafts`, and new columns on `council_runs` (`folder_id`, `tags`, `archived_at`, `rules`). Existing records start in Unfiled.
+The record keeps a copy of the rules that applied (`rules`). Phase 7.0's tables (`council_folders`, `council_drafts`) and columns (`folder_id`, `tags`, `archived_at`) stay in the database unused after `scripts/do/66-move-folders-to-library.sh` copies them to the library; a later release drops them.
 
 ## Privacy
 
