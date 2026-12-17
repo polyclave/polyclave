@@ -100,6 +100,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       document.getElementById('who-name').textContent = name;
     } catch (e) { /* redirected to sign-in */ }
   }
-  const here = location.pathname === '/' ? 'records' : '';
+  const here = location.pathname === '/' ? 'records' : location.pathname === '/new' ? 'new' : '';
   document.querySelectorAll('[data-nav]').forEach((a) => { if (a.dataset.nav === here) a.setAttribute('aria-current', 'page'); });
 });

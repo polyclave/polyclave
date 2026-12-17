@@ -5,7 +5,7 @@ cloud: do
 domain: polyclave.com
 
 # Built from apps/council by .github/workflows/council-image.yml; the tag is apps/council/VERSION.
-image: ghcr.io/polyclave/council:0.2.1
+image: ghcr.io/polyclave/council:0.3.0
 
 # The seats, roles, clerk and limits are in files/council.yaml.
 

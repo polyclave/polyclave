@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/static/app.css">
 <title>Council · Polyclave</title>
 <script src="/static/app.js" defer></script>
+<script src="/static/library.js" defer></script>
 <script src="/static/home.js" defer></script>
 </head>
 <body class="light">
@@ -18,38 +19,52 @@
     <a class="brand" href="/"><img src="__THEME__/logo.svg" alt="">Polyclave</a>
     <nav class="nav" aria-label="Main">
       <a href="/" data-nav="records">Records</a>
-      <a href="/#brief" data-nav="new">New brief</a>
+      <a href="/new" data-nav="new" id="nav-new">New brief</a>
       <div class="who">
         <button type="button" id="who" aria-haspopup="true" aria-expanded="false" aria-label="Account">·</button>
         <div class="menu" id="who-menu" hidden><div id="who-name"></div><a href="/logout">Sign out</a></div>
       </div>
     </nav>
   </div>
-  <div class="wrap hero" id="brief">
-    <h1>What should the council look at?</h1>
-    <form class="brief-form" id="brief-form">
-      <label class="field">Your brief
-        <textarea id="brief-text" name="brief" rows="3" required maxlength="20000" placeholder="A decision, a plan or a question. Say what you know and what you are unsure of."></textarea>
-      </label>
-      <div class="side">
-        <label class="field">Council
-          <select id="council" name="council">
-            <option value="general">General · 7 seats</option>
-            <option value="zero-retention" disabled>Zero-retention · 5 seats (coming)</option>
-          </select>
-        </label>
-        <button class="btn primary" type="submit">Convene the council</button>
-      </div>
-    </form>
-    <p class="note" id="follow-note" hidden>Follow-up to an earlier record: the council sees that conversation first.</p>
-  </div>
 </header>
-<main class="wrap">
-  <div class="list-head">
-    <h2>Decision records</h2>
-    <label class="note">Search <input type="search" id="search" placeholder="Brief or verdict" aria-label="Search records"></label>
-  </div>
-  <div class="runs" id="runs" aria-live="polite"><div class="empty">Loading records…</div></div>
-</main>
+<div class="shell">
+  <nav class="tree" aria-label="Folders">
+    <div class="tree-head"><span class="label">folders</span><a class="btn small" id="new-folder" href="/folders/new/settings">New folder</a></div>
+    <a class="node" href="/" data-view="all">All records<span class="n" id="n-all"></span></a>
+    <a class="node" href="/?folder=unfiled" data-view="unfiled">Unfiled<span class="n" id="n-unfiled"></span></a>
+    <div class="rule"></div>
+    <div id="folders"></div>
+    <div class="rule" id="tags-rule" hidden></div>
+    <span class="label" id="tags-label" hidden>tags</span>
+    <div class="tags" id="tags"></div>
+    <div class="rule"></div>
+    <a class="node quiet" href="/?folder=archive" data-view="archive">Archive<span class="n" id="n-archive"></span></a>
+  </nav>
+  <main class="pane">
+    <div class="crumb-line" id="crumb"></div>
+    <div class="pane-head">
+      <div>
+        <h1 id="title">Decision records</h1>
+        <div class="badges" id="badges"></div>
+      </div>
+      <div class="row">
+        <label class="search">Search<input type="search" id="search" placeholder="this folder" aria-label="Search records"></label>
+        <a class="btn" id="settings" href="/" hidden>Settings</a>
+        <a class="btn blue" id="brief-here" href="/new">New brief here</a>
+      </div>
+    </div>
+    <div class="selbar" id="selbar" hidden>
+      <span id="sel-count"></span>
+      <button type="button" class="btn small" id="sel-move">Move or tag</button>
+      <button type="button" class="btn small" id="sel-archive">Archive</button>
+      <button type="button" class="btn small" id="sel-restore" hidden>Restore</button>
+      <button type="button" class="btn small plain" id="sel-clear">Clear</button>
+    </div>
+    <div id="archived-folders"></div>
+    <div id="groups" aria-live="polite"><div class="empty">Loading records…</div></div>
+    <button type="button" class="btn more" id="more" hidden>Show more</button>
+    <div class="drafts-line" id="drafts" hidden><span id="drafts-text"></span><a href="/new" id="drafts-open">Open drafts</a></div>
+  </main>
+</div>
 </body>
 </html>

@@ -6,7 +6,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const $ = (id) => document.getElementById(id);
   const id = location.pathname.split('/').pop();
   $('print').addEventListener('click', () => window.print());
-  $('follow').href = '/?followup=' + encodeURIComponent(id);
+  $('follow').href = '/new?followup=' + encodeURIComponent(id);
   let rec;
   try { rec = await PC.api('/api/runs/' + encodeURIComponent(id)); } catch (e) {
     $('verdict').textContent = 'Record not found';
@@ -60,7 +60,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const by = (rec.user || '').replace(/^web:/, '') || 'the workspace';
   $('facts').append(
-    PC.el('dt', { text: 'Council' }), PC.el('dd', { text: `General, ${rec.seats.length} seats` }),
+    PC.el('dt', { text: 'Folder' }), PC.el('dd', { id: 'folder-dd', text: rec.folder_id ? (rec.rules ? rec.rules.path : 'a folder') : 'Unfiled' }),
+    PC.el('dt', { text: 'Council' }), PC.el('dd', { text: rec.rules && rec.rules.limited ? `${rec.seats.length} seats, ${rec.rules.zero_retention ? 'zero-retention only' : 'limited by the folder'}` : `General, ${rec.seats.length} seats` }),
+    ...(rec.tags && rec.tags.length ? [PC.el('dt', { text: 'Tags' }), PC.el('dd', { class: 'chips' }, rec.tags.map((t) => PC.el('a', { class: 'chip', href: '/?tag=' + encodeURIComponent(t), text: t })))] : []),
     PC.el('dt', { text: 'Cost' }), PC.el('dd', { class: 'mono', text: PC.money(rec.cost_usd) }),
     PC.el('dt', { text: 'Time' }), PC.el('dd', { class: 'mono', text: PC.secs(rec.duration_ms) }),
     PC.el('dt', { text: 'Seats' }), PC.el('dd', { class: 'mono', text: `${rec.seats.filter((s) => s.ok).length} of ${rec.seats.length} answered` }),
@@ -73,4 +75,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('questions').hidden = false;
     for (const q of st.open_questions) $('questions-list').append(PC.el('p', { text: q }));
   }
+
+  // filing: move or tag this record, archive or restore it
+  try {
+    const lib = await PC.lib.load();
+    if (rec.folder_id && lib.byId.has(rec.folder_id)) $('folder-dd').replaceChildren(PC.el('a', { href: '/?folder=' + rec.folder_id, text: lib.path(rec.folder_id) }));
+    const where = rec.folder_id ? lib.byId.get(rec.folder_id) : null;
+    const locked = where && where.rules.confidential && !where.can_file;
+    if (!locked) {
+      $('move').hidden = false;
+      $('move').addEventListener('click', async () => { if (await PC.lib.move(lib, [rec.id], rec.folder_id)) location.reload(); });
+      $('archive').hidden = false;
+      $('archive').textContent = rec.archived ? 'Restore from the archive' : 'Archive';
+      $('archive').addEventListener('click', async () => {
+        try { await PC.send('PATCH', '/api/runs', { ids: [rec.id], archived: !rec.archived }); location.reload(); } catch (e) { $('archive').textContent = e.message; }
+      });
+    }
+    if (rec.archived) $('eyebrow').textContent += ' · ARCHIVED';
+  } catch (e) { /* filing controls are optional; the record still shows */ }
 });

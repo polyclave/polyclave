@@ -26,6 +26,8 @@ import yaml
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from .library import LIBRARY_SCHEMA, Library, Refused, clean_tags
+
 log = logging.getLogger("council")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # request lines add nothing; never log bodies
@@ -105,6 +107,7 @@ class Records:
             return
         async with await self._conn() as conn:
             await conn.execute(SCHEMA)
+            await conn.execute(LIBRARY_SCHEMA)
             await conn.commit()
         self.ready = True
 
@@ -117,10 +120,12 @@ class Records:
         await self.ensure_schema()
         async with await self._conn() as conn:
             await conn.execute(
-                "INSERT INTO council_runs (id, user_ref, status, brief, seats, clerk, cost_usd, duration_ms, service)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                "INSERT INTO council_runs (id, user_ref, status, brief, seats, clerk, cost_usd, duration_ms, service,"
+                " folder_id, tags, rules) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (run["id"], run.get("user"), run["status"], Jsonb(run["brief"]), Jsonb(run["seats"]),
-                 Jsonb(run["clerk"]), run["cost_usd"], run["duration_ms"], run["service"]))
+                 Jsonb(run["clerk"]), run["cost_usd"], run["duration_ms"], run["service"],
+                 (run.get("rules") or {}).get("folder_id"), run.get("tags") or [],
+                 Jsonb(run["rules"]) if run.get("rules") else None))
             await conn.commit()
 
     async def list(self, limit: int) -> list[dict[str, Any]]:
@@ -138,13 +143,15 @@ class Records:
         await self.ensure_schema()
         async with await self._conn() as conn:
             cur = await conn.execute(
-                "SELECT id, created_at, user_ref, status, brief, seats, clerk, cost_usd, duration_ms, service"
-                " FROM council_runs WHERE id = %s", (run_id,))
+                "SELECT id, created_at, user_ref, status, brief, seats, clerk, cost_usd, duration_ms, service,"
+                " folder_id, tags, archived_at, rules FROM council_runs WHERE id = %s", (run_id,))
             r = await cur.fetchone()
         if not r:
             return None
         return {"id": str(r[0]), "created_at": r[1].isoformat(), "user": r[2], "status": r[3], "brief": r[4],
-                "seats": r[5], "clerk": r[6], "cost_usd": float(r[7]), "duration_ms": r[8], "service": r[9]}
+                "seats": r[5], "clerk": r[6], "cost_usd": float(r[7]), "duration_ms": r[8], "service": r[9],
+                "folder_id": str(r[10]) if r[10] else None, "tags": list(r[11] or []), "archived": r[12] is not None,
+                "rules": r[13]}
 
 
 def summarize_row(r: tuple) -> dict[str, Any]:
@@ -234,8 +241,9 @@ PREAMBLE = (
 )
 
 
-def seat_messages(cfg: dict[str, Any], seat: dict[str, Any], convo: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    n = len(cfg["seats"])
+def seat_messages(cfg: dict[str, Any], seat: dict[str, Any], convo: list[dict[str, Any]],
+                  n: int | None = None) -> list[dict[str, Any]]:
+    n = n or len(cfg["seats"])
     words = cfg["limits"].get("seatWords", 400)
     system = PREAMBLE.format(n=n, role=seat["role"], words=words) + "\n\n" + seat["prompt"].strip()
     extra = [_text_of(m) for m in convo if m.get("role") == "system" and _text_of(m)]
@@ -351,7 +359,8 @@ class Council:
         if size > self.s.config["limits"]["maxBriefChars"]:
             raise HTTPException(413, f"brief too long ({size} characters; limit {self.s.config['limits']['maxBriefChars']})")
 
-    async def run(self, convo: list[dict[str, Any]], user: str | None, max_tokens: int | None) -> AsyncIterator[tuple[str, Any]]:
+    async def run(self, convo: list[dict[str, Any]], user: str | None, max_tokens: int | None,
+                  rules: dict[str, Any] | None = None, tags: list[str] | None = None) -> AsyncIterator[tuple[str, Any]]:
         """Yields ("intro", text), ("seat", result), ("clerk", result), ("done", run) and ("wait", None)
         while nothing has arrived for a while (so streaming can send keepalives)."""
         cfg = self.s.config
@@ -359,13 +368,15 @@ class Council:
         clerk_tokens = min(max_tokens or cfg["limits"]["clerkMaxTokens"], cfg["limits"]["clerkMaxTokens"])
         run_id = str(uuid.uuid4())
         started = time.monotonic()
-        seats = cfg["seats"]
-        yield "start", {"id": run_id, "seats": [{"seat": i + 1, "role": s["role"], "model": s["model"],
+        seats = cfg["seats"] if rules is None else [s for s in cfg["seats"] if s["role"] in rules["seats"]]
+        if not seats:
+            raise HTTPException(400, "no seat may answer in that folder")
+        yield "start", {"id": run_id, "rules": rules, "seats": [{"seat": i + 1, "role": s["role"], "model": s["model"],
                                                  "color": s.get("color", "#8B9BB4"), "keeps": s.get("keeps")} for i, s in enumerate(seats)]}
         yield "intro", f"**Council in session:** {len(seats)} seats are answering; the clerk sums up at the end.\n\n"
 
         async def one(i: int, seat: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-            res = await call_model(self.client, self.s, seat["model"], seat_messages(cfg, seat, convo), seat_tokens, user)
+            res = await call_model(self.client, self.s, seat["model"], seat_messages(cfg, seat, convo, len(seats)), seat_tokens, user)
             res.update({"seat": i + 1, "role": seat["role"], "model": seat["model"]})
             return i, res
 
@@ -443,6 +454,7 @@ class Council:
             "brief": [{"role": m["role"], "content": _text_of(m)} for m in convo],
             "seats": final, "clerk": clerk, "cost_usd": round(cost, 6),
             "duration_ms": int((time.monotonic() - started) * 1000),
+            "rules": rules, "tags": tags or [],
         }
         try:
             await self.records.save(run)
@@ -468,6 +480,7 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
         state["records"] = records or Records(s.database_url)
         state["client"] = httpx.AsyncClient(transport=transport) if transport else httpx.AsyncClient()
         state["council"] = Council(s, state["records"], state["client"])
+        state["library"] = Library(state["records"])
         log.info("council %s ready: %d seats, clerk %s", VERSION, len(s.config["seats"]), s.config["clerk"]["model"])
         yield
         await state["client"].aclose()
@@ -502,22 +515,108 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
             {"id": "council", "object": "model", "created": now, "owned_by": "polyclave"},
             {"id": "clerk", "object": "model", "created": now, "owned_by": "polyclave"}]}
 
-    @app.get("/v1/runs")
-    async def list_runs(request: Request, limit: int = 20):
+    # ---- folders, tags, archive, saved briefs (Phase 7.0). Callers holding the key say who the
+    # person is with ?user= (the front end passes web:<username>); the rules are applied for them.
+
+    def library() -> Library:
+        return state["library"]
+
+    def seats_cfg() -> list[dict[str, Any]]:
+        return state["settings"].config["seats"]
+
+    def roles() -> list[str]:
+        return [s["role"] for s in seats_cfg()]
+
+    def who(user: str | None) -> str | None:
+        return user if isinstance(user, str) and user else None
+
+    def need_user(user: str | None) -> str:
+        if not who(user):
+            raise HTTPException(400, "say who is asking (user)")
+        return user  # type: ignore[return-value]
+
+    async def json_body(request: Request) -> dict[str, Any]:
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "body is not JSON")
+        if not isinstance(body, dict):
+            raise HTTPException(400, "body must be a JSON object")
+        return body
+
+    @app.exception_handler(Refused)
+    async def refused(request: Request, exc: Refused):
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status)
+
+    @app.get("/v1/library")
+    async def overview(request: Request, user: str | None = None):
         authorize(request)
-        return {"runs": await state["records"].list(max(1, min(limit, 100)))}
+        return await library().overview(who(user), seats_cfg())
+
+    @app.post("/v1/folders")
+    async def create_folder(request: Request, user: str | None = None):
+        authorize(request)
+        return await library().create_folder(need_user(user), await json_body(request), roles())
+
+    @app.patch("/v1/folders/{fid}")
+    async def update_folder(request: Request, fid: str, user: str | None = None):
+        authorize(request)
+        try:
+            uuid.UUID(fid)
+        except ValueError:
+            raise HTTPException(404, "no such folder")
+        return await library().update_folder(need_user(user), fid, await json_body(request), roles())
+
+    @app.get("/v1/folders/{fid}/rules")
+    async def folder_rules(request: Request, fid: str, user: str | None = None):
+        authorize(request)
+        return await library().rules_for(who(user), None if fid == "unfiled" else fid, seats_cfg())
+
+    @app.get("/v1/runs")
+    async def list_runs(request: Request, limit: int = 20, offset: int = 0, folder: str = "all",
+                        tag: str | None = None, q: str | None = None, user: str | None = None):
+        authorize(request)
+        if folder not in ("all", "unfiled", "archive"):
+            try:
+                uuid.UUID(folder)
+            except ValueError:
+                raise HTTPException(404, "no such folder")
+        return await library().list_runs(who(user), folder, (tag or "").strip() or None, (q or "").strip()[:200] or None,
+                                         max(1, min(limit, 100)), max(0, offset))
+
+    @app.patch("/v1/runs")
+    async def update_runs(request: Request, user: str | None = None):
+        """Move, tag, archive or restore several records at once."""
+        authorize(request)
+        return await library().update_runs(need_user(user), await json_body(request))
 
     @app.get("/v1/runs/{run_id}")
-    async def get_run(request: Request, run_id: str):
+    async def get_run(request: Request, run_id: str, user: str | None = None):
         authorize(request)
         try:
             uuid.UUID(run_id)
         except ValueError:
             raise HTTPException(404, "no such run")
         run = await state["records"].get(run_id)
-        if not run:
+        if not run or not await library().run_visible(who(user), run):
             raise HTTPException(404, "no such run")
         return run
+
+    @app.get("/v1/drafts")
+    async def drafts(request: Request, user: str | None = None, folder: str | None = None):
+        authorize(request)
+        return {"drafts": await library().drafts(need_user(user), folder or None)}
+
+    @app.post("/v1/drafts")
+    async def save_draft(request: Request, user: str | None = None):
+        authorize(request)
+        return await library().save_draft(need_user(user), await json_body(request))
+
+    @app.delete("/v1/drafts/{did}")
+    async def delete_draft(request: Request, did: str, user: str | None = None):
+        authorize(request)
+        await library().delete_draft(need_user(user), did)
+        return {"deleted": did}
 
     @app.post("/v1/runs")
     async def new_run(request: Request):
@@ -532,12 +631,23 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
         user = body.get("user") if isinstance(body.get("user"), str) else None
         council: Council = state["council"]
         council.check_brief(convo)
+        folder = body.get("folder_id") or None
+        if folder is not None:
+            try:
+                folder = str(uuid.UUID(str(folder)))
+            except ValueError:
+                raise HTTPException(404, "no such folder")
+        # the folder's rules decide which seats may read this brief; the record keeps a copy
+        rules = await library().rules_for(user, folder, seats_cfg())
+        if not rules["seats"]:
+            raise HTTPException(400, "no seat may answer in that folder; change its settings")
+        tags = clean_tags(body.get("tags"))[:12]
         if council.slots.locked():
             raise HTTPException(429, "the council is busy with other runs; try again in a minute")
 
         async def events() -> AsyncIterator[bytes]:
             async with council.slots:
-                async for kind, val in council.run(convo, user, None):
+                async for kind, val in council.run(convo, user, None, rules, tags):
                     if kind == "wait":
                         yield b": keepalive\n\n"
                     elif kind == "intro":

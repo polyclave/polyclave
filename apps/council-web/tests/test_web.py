@@ -56,9 +56,12 @@ def make(monkeypatch, roles=("workspace-user",)):
                                       headers={"content-type": "text/event-stream"})
             if req.url.path == "/v1/runs":
                 return httpx.Response(200, json={"runs": []})
-            if req.url.path == "/v1/runs/r0":
+            if req.url.path == "/v1/runs/11111111-2222-4333-8444-555555555555":
+                assert req.url.params["user"] == "web:raj"
                 return httpx.Response(200, json={"brief": [{"role": "user", "content": "first"}],
-                                                 "clerk": {"ok": True, "text": "summary one"}})
+                                                 "clerk": {"ok": True, "text": "summary one"}, "folder_id": "f-1"})
+            if req.url.path in ("/v1/library", "/v1/folders", "/v1/drafts") or req.url.path.startswith("/v1/folders/"):
+                return httpx.Response(200, json={"ok": True, "user": req.url.params.get("user")})
             return httpx.Response(404, json={"detail": "no such run"})
         return httpx.Response(500)
 
@@ -143,12 +146,31 @@ def test_convening_needs_this_site_as_origin_and_relays_the_stream(monkeypatch):
     sign_in(client, seen)
     bad = client.post("/api/runs", json={"brief": "hi"}, headers={"origin": "https://evil.example"})
     assert bad.status_code == 403
-    r = client.post("/api/runs", json={"brief": "Should we?", "followUpOf": "r0"}, headers={"origin": PUBLIC})
+    r = client.post("/api/runs", json={"brief": "Should we?", "followUpOf": "11111111-2222-4333-8444-555555555555", "folder_id": "elsewhere",
+                                       "tags": ["q1"]}, headers={"origin": PUBLIC})
     assert r.status_code == 200 and "event: done" in r.text
     method, path, content = seen["council"][-1]
     sent = json.loads(content)
     assert sent["user"] == "web:raj"
     assert [m["content"] for m in sent["messages"]] == ["first", "summary one", "Should we?"]
+    # a follow-up stays in the folder of the record it follows, whatever the page sends
+    assert sent["folder_id"] == "f-1" and sent["tags"] == ["q1"]
+
+
+def test_folder_calls_carry_the_signed_in_person_and_changes_need_this_site(monkeypatch):
+    client, seen = make(monkeypatch)
+    assert client.get("/api/library").status_code == 401
+    sign_in(client, seen)
+    r = client.get("/api/library?user=web:someone-else")
+    assert r.json()["user"] == "web:raj"
+    assert client.post("/api/folders", json={"name": "Tensor"}, headers={"origin": "https://evil.example"}).status_code == 403
+    assert client.post("/api/folders", json={"name": "Tensor"}, headers={"origin": PUBLIC}).json()["user"] == "web:raj"
+    assert client.patch("/api/runs", json={"ids": []}).status_code == 403
+    assert client.patch("/api/folders/not-an-id", json={}, headers={"origin": PUBLIC}).status_code == 404
+    method, path, _ = seen["council"][-1]
+    assert (method, path) == ("POST", "/v1/folders")
+    for page in ("/new", "/folders/11111111-2222-4333-8444-555555555555/settings"):
+        assert client.get(page).status_code == 200
 
 
 def test_sign_out_ends_the_keycloak_session(monkeypatch):
