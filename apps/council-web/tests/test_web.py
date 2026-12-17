@@ -160,3 +160,13 @@ def test_sign_out_ends_the_keycloak_session(monkeypatch):
     q = parse_qs(urlsplit(loc).query)
     assert q["post_logout_redirect_uri"] == [PUBLIC + "/signed-out"] and q["id_token_hint"][0]
     assert 'pc_session=""' in r.headers["set-cookie"] or "Max-Age=0" in r.headers["set-cookie"]
+
+
+def test_logout_lands_on_the_shared_signed_out_page():
+    s = webapp.Settings({"PUBLIC_URL": PUBLIC, "OIDC_ISSUER": ISSUER, "OIDC_CLIENT_SECRET": "x",
+                          "SESSION_SECRET": "s" * 40, "COUNCIL_API_KEY": "k",
+                          "POST_LOGOUT_URL": "https://app.example.com/signed-out"})
+    assert s.post_logout_url == "https://app.example.com/signed-out"
+    s2 = webapp.Settings({"PUBLIC_URL": PUBLIC, "OIDC_ISSUER": ISSUER, "OIDC_CLIENT_SECRET": "x",
+                           "SESSION_SECRET": "s" * 40, "COUNCIL_API_KEY": "k"})
+    assert s2.post_logout_url == PUBLIC + "/signed-out"

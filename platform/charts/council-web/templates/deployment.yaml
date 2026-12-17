@@ -38,6 +38,8 @@ spec:
               value: council-web
             - name: THEME_URL
               value: {{ printf "https://app.%s/theme" .Values.domain | quote }}
+            - name: POST_LOGOUT_URL       # the platform's shared "signed out" page (Phase 6.2)
+              value: {{ printf "https://app.%s/signed-out" .Values.domain | quote }}
             - name: COUNCIL_URL
               value: {{ .Values.councilUrl | quote }}
             - name: REQUIRED_ROLE

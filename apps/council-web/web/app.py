@@ -51,6 +51,8 @@ class Settings:
         self.required_role = e.get("REQUIRED_ROLE", "workspace-user")
         self.session_hours = float(e.get("SESSION_HOURS", "8"))
         self.theme_url = e.get("THEME_URL", "").rstrip("/")
+        # where signing out lands: the platform's shared "signed out" page (Phase 6.2), else ours
+        self.post_logout_url = e.get("POST_LOGOUT_URL", "").rstrip("/") or f"{self.public_url}/signed-out"
         missing = [k for k, v in {"PUBLIC_URL": self.public_url, "OIDC_ISSUER": self.issuer,
                                   "OIDC_CLIENT_SECRET": self.client_secret, "SESSION_SECRET": self.session_secret,
                                   "COUNCIL_API_KEY": self.council_key}.items() if not v]
@@ -217,7 +219,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     @app.get("/logout")
     async def logout(request: Request):
         sess = session(request)
-        target = f"{s.public_url}/signed-out"
+        target = s.post_logout_url
         try:
             d = await discovery()
             end = d.get("end_session_endpoint", "").replace(s.internal_issuer, s.issuer, 1)
