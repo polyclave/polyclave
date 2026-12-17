@@ -9,5 +9,6 @@ One write-up per phase of the v0.2 platform, added when the phase passes its exi
 | 3 | v0.2.2 | [Secrets and sign-in](phase-3-identity.md) |
 | 4 | v0.2.4 | [Model gateway](phase-4-gateway.md) |
 | 5 | v0.2.5 | [Workspace and council](phase-5-workspace-council.md) |
+| 6.1 | v0.2.6 | [Council front end](phase-6-1-council-front-end.md) |
 
 How to deploy each phase yourself: [`docs/deploy-do.md`](../deploy-do.md).
