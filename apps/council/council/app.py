@@ -129,10 +129,10 @@ class Records:
             cur = await conn.execute(
                 "SELECT id, created_at, status, jsonb_array_length(seats),"
                 " (SELECT count(*) FROM jsonb_array_elements(seats) s WHERE s->>'ok' = 'true'),"
-                " cost_usd, duration_ms, user_ref FROM council_runs ORDER BY created_at DESC LIMIT %s", (limit,))
+                " cost_usd, duration_ms, user_ref, clerk->'structure', brief"
+                " FROM council_runs ORDER BY created_at DESC LIMIT %s", (limit,))
             rows = await cur.fetchall()
-        return [{"id": str(r[0]), "created_at": r[1].isoformat(), "status": r[2], "seats": r[3],
-                 "seats_answered": r[4], "cost_usd": float(r[5]), "duration_ms": r[6], "user": r[7]} for r in rows]
+        return [summarize_row(r) for r in rows]
 
     async def get(self, run_id: str) -> dict[str, Any] | None:
         await self.ensure_schema()
@@ -145,6 +145,15 @@ class Records:
             return None
         return {"id": str(r[0]), "created_at": r[1].isoformat(), "user": r[2], "status": r[3], "brief": r[4],
                 "seats": r[5], "clerk": r[6], "cost_usd": float(r[7]), "duration_ms": r[8], "service": r[9]}
+
+
+def summarize_row(r: tuple) -> dict[str, Any]:
+    st = r[8] if isinstance(r[8], dict) else None
+    brief = next((m.get("content", "") for m in (r[9] or []) if isinstance(m, dict) and m.get("role") == "user"), "")
+    return {"id": str(r[0]), "created_at": r[1].isoformat(), "status": r[2], "seats": r[3],
+            "seats_answered": r[4], "cost_usd": float(r[5]), "duration_ms": r[6], "user": r[7],
+            "verdict": (st or {}).get("verdict"), "brief": brief[:200],
+            "leans": [x.get("lean") for x in (st or {}).get("seats", [])]}
 
 
 # ------------------------------------------------------------------ talking to the gateway
@@ -160,15 +169,18 @@ def _text_of(message: dict[str, Any]) -> str:
 
 
 async def call_model(client: httpx.AsyncClient, s: Settings, model: str, messages: list[dict[str, Any]],
-                     max_tokens: int, user: str | None) -> dict[str, Any]:
+                     max_tokens: int, user: str | None, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     """One answer from the gateway. Reasoning models spend part of max_tokens thinking; when one
-    runs out before writing anything, it is asked once more with twice the room."""
-    res = await _call_once(client, s, model, messages, max_tokens, user)
+    runs out before writing anything, it is asked once more with twice the room. `extra` adds
+    request fields (such as response_format); if the gateway refuses them, the call is made without."""
+    res = await _call_once(client, s, model, messages, max_tokens, user, extra)
+    if extra and not res["ok"] and str(res.get("error", "")).startswith("HTTP 400"):
+        res = await _call_once(client, s, model, messages, max_tokens, user)
     if not res["ok"] and res.get("finish_reason") == "length" and res.get("error") == "empty answer":
         bigger = min(max_tokens * 2, s.config["limits"]["retryMaxTokens"])
         if bigger > max_tokens:
             first_cost, first_seconds = res.get("cost_usd", 0.0), res.get("seconds", 0.0)
-            res = await _call_once(client, s, model, messages, bigger, user)
+            res = await _call_once(client, s, model, messages, bigger, user, extra)
             res["cost_usd"] = float(res.get("cost_usd") or 0) + float(first_cost or 0)
             res["seconds"] = round(float(res.get("seconds") or 0) + float(first_seconds or 0), 1)
             res["retried"] = True
@@ -178,9 +190,9 @@ async def call_model(client: httpx.AsyncClient, s: Settings, model: str, message
 
 
 async def _call_once(client: httpx.AsyncClient, s: Settings, model: str, messages: list[dict[str, Any]],
-                     max_tokens: int, user: str | None) -> dict[str, Any]:
+                     max_tokens: int, user: str | None, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     started = time.monotonic()
-    body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": max_tokens}
+    body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": max_tokens, **(extra or {})}
     if user:
         body["user"] = user
     try:
@@ -247,6 +259,73 @@ def clerk_messages(cfg: dict[str, Any], convo: list[dict[str, Any]], results: li
     ]
 
 
+STRUCTURE_PROMPT = """You turn a council's answers into data for its decision record. Reply with ONE JSON object
+and nothing else, in this shape:
+{"verdict": "the council's answer in one sentence of at most 16 words",
+ "seats": [{"role": "<role exactly as given>", "stance": "<2 or 3 words>", "lean": "agree|disagree|caution",
+            "point": "<the seat's main point, at most 14 words>"}],
+ "claims": [{"text": "<a claim the seats argued about, at most 10 words>",
+             "marks": {"<role>": "agree|disagree|silent"}}],
+ "steps": [{"title": "<what to do, at most 12 words>", "risk": "<its main risk, at most 12 words>"}],
+ "open_questions": ["<what must be checked before deciding, at most 20 words>"]}
+"lean" is relative to the verdict. One entry in "seats" per seat that answered. 3 to 5 claims, every role
+marked in each. 2 to 4 steps in order. 0 to 3 open questions. Use only what the seats and the clerk said."""
+
+
+def _json_object(text: str) -> tuple[dict[str, Any] | None, str]:
+    """The first JSON object in a reply with a verdict, and why there is none. Skips thinking
+    blocks and code fences and tries every opening brace, so text around the object does no harm."""
+    while "<think>" in text and "</think>" in text:
+        text = text[:text.index("<think>")] + text[text.index("</think>") + 8:]
+    dec, found_any, i = json.JSONDecoder(), False, text.find("{")
+    while i >= 0:
+        try:
+            d, _ = dec.raw_decode(text, i)
+        except ValueError:
+            d = None
+        if isinstance(d, dict):
+            found_any = True
+            d = {str(k).lower(): v for k, v in d.items()}
+            if isinstance(d.get("verdict"), str) and d["verdict"].strip():
+                return d, ""
+        i = text.find("{", i + 1)
+    return None, ("a JSON object without a verdict" if found_any else "no JSON object")
+
+
+def parse_structure(text: str, roles: list[str]) -> dict[str, Any] | None:
+    """The clerk's JSON for the record, checked and trimmed; None when it is not usable."""
+    return structure_from(text, roles)[0]
+
+
+def structure_from(text: str, roles: list[str]) -> tuple[dict[str, Any] | None, str]:
+    d, why = _json_object(text)
+    if d is None:
+        return None, why
+    lean_ok, mark_ok = {"agree", "disagree", "caution"}, {"agree", "disagree", "silent"}
+    seats = [{"role": x["role"], "stance": str(x.get("stance", ""))[:40], "point": str(x.get("point", ""))[:200],
+              "lean": x.get("lean") if x.get("lean") in lean_ok else "caution"}
+             for x in d.get("seats") or [] if isinstance(x, dict) and x.get("role") in roles]
+    claims = []
+    for c in (d.get("claims") or [])[:5]:
+        if isinstance(c, dict) and isinstance(c.get("text"), str):
+            marks = c.get("marks") if isinstance(c.get("marks"), dict) else {}
+            claims.append({"text": c["text"][:120],
+                           "marks": {r: (marks.get(r) if marks.get(r) in mark_ok else "silent") for r in roles}})
+    steps = [{"title": str(x.get("title", ""))[:160], "risk": str(x.get("risk", ""))[:160]}
+             for x in (d.get("steps") or [])[:4] if isinstance(x, dict) and x.get("title")]
+    questions = [str(q)[:240] for q in (d.get("open_questions") or [])[:3] if isinstance(q, str) and q.strip()]
+    return {"verdict": d["verdict"].strip()[:200], "seats": seats, "claims": claims, "steps": steps,
+            "open_questions": questions}, ""
+
+
+def structure_messages(convo: list[dict[str, Any]], results: list[dict[str, Any]], summary: str) -> list[dict[str, Any]]:
+    brief = "\n\n".join(_text_of(m) for m in convo if m.get("role") == "user")
+    answers = "\n\n".join(f"### {r['role']}\n{r['text']}" for r in results if r["ok"])
+    return [{"role": "system", "content": STRUCTURE_PROMPT},
+            {"role": "user", "content": f"Brief:\n{brief}\n\nSeats' answers:\n\n{answers}\n\n"
+                                        f"Clerk's summary:\n{summary}"}]
+
+
 def run_footer(run_id: str, results: list[dict[str, Any]], cost: float, stored: bool) -> str:
     answered = sum(1 for r in results if r["ok"])
     record = f"Decision record `{run_id}`" if stored else f"Run `{run_id}` (decision record NOT stored)"
@@ -281,6 +360,8 @@ class Council:
         run_id = str(uuid.uuid4())
         started = time.monotonic()
         seats = cfg["seats"]
+        yield "start", {"id": run_id, "seats": [{"seat": i + 1, "role": s["role"], "model": s["model"],
+                                                 "color": s.get("color", "#8B9BB4"), "keeps": s.get("keeps")} for i, s in enumerate(seats)]}
         yield "intro", f"**Council in session:** {len(seats)} seats are answering; the clerk sums up at the end.\n\n"
 
         async def one(i: int, seat: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -318,7 +399,43 @@ class Council:
         clerk["model"] = cfg["clerk"]["model"]
         yield "clerk", clerk
 
+        # The record's data (verdict, stances, claims, steps, open questions), from the clerk.
+        structure = None
+        if clerk.get("ok"):
+            roles = [r["role"] for r in final]
+            msgs = structure_messages(convo, final, clerk["text"])
+            for attempt in (1, 2):
+                st_task = asyncio.create_task(call_model(self.client, self.s, cfg["clerk"]["model"], msgs,
+                                                         cfg["limits"]["clerkMaxTokens"], user,
+                                                         {"response_format": {"type": "json_object"}}))
+                while True:
+                    done, _ = await asyncio.wait({st_task}, timeout=KEEPALIVE_SECONDS)
+                    if done:
+                        break
+                    yield "wait", None
+                st = st_task.result()
+                clerk["cost_usd"] = float(clerk.get("cost_usd") or 0) + float(st.get("cost_usd") or 0)
+                if st.get("ok"):
+                    structure, why = structure_from(st["text"], roles)
+                else:
+                    why = f"the call failed: {st.get('error')}"
+                if structure is not None:
+                    break
+                # Counts only in the log: never the brief or an answer.
+                log.warning("run %s: the record's structure could not be read (attempt %d): %s; "
+                            "finish_reason=%s, output_tokens=%s, chars=%d", run_id, attempt, why,
+                            st.get("finish_reason"), st.get("output_tokens"), len(st.get("text") or ""))
+                if st.get("ok"):
+                    msgs = msgs + [{"role": "assistant", "content": st["text"]},
+                                   {"role": "user", "content": "That was not one JSON object with a verdict. "
+                                    "Reply again with only the JSON object, in the shape given, and nothing else."}]
+        clerk["structure"] = structure
+        yield "structure", structure
+
         cost = sum(float(r.get("cost_usd") or 0) for r in final) + float(clerk.get("cost_usd") or 0)
+        for r in final:
+            seat = next((s for s in seats if s["role"] == r["role"]), {})
+            r["color"], r["keeps"] = seat.get("color"), seat.get("keeps")
         answered = sum(1 for r in final if r["ok"])
         run = {
             "id": run_id, "user": user, "service": VERSION,
@@ -402,6 +519,38 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
             raise HTTPException(404, "no such run")
         return run
 
+    @app.post("/v1/runs")
+    async def new_run(request: Request):
+        """A council run as a stream of JSON events, for the council front end: start, seat (one per
+        seat as it answers), clerk, structure, done; comments keep the connection open meanwhile."""
+        authorize(request)
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "body is not JSON")
+        convo = body.get("messages") or []
+        user = body.get("user") if isinstance(body.get("user"), str) else None
+        council: Council = state["council"]
+        council.check_brief(convo)
+        if council.slots.locked():
+            raise HTTPException(429, "the council is busy with other runs; try again in a minute")
+
+        async def events() -> AsyncIterator[bytes]:
+            async with council.slots:
+                async for kind, val in council.run(convo, user, None):
+                    if kind == "wait":
+                        yield b": keepalive\n\n"
+                    elif kind == "intro":
+                        continue
+                    elif kind == "done":
+                        out = {k: val[k] for k in ("id", "status", "stored", "cost_usd", "duration_ms")}
+                        yield f"event: done\ndata: {json.dumps(out)}\n\n".encode()
+                    else:
+                        yield f"event: {kind}\ndata: {json.dumps(val, ensure_ascii=False)}\n\n".encode()
+
+        return StreamingResponse(events(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
         authorize(request)
@@ -461,6 +610,8 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
                 async for kind, val in council.run(convo, user, max_tokens):
                     if kind == "wait":
                         yield b": keepalive\n\n"
+                        continue
+                    if kind in ("start", "structure"):
                         continue
                     if kind == "intro":
                         text = val

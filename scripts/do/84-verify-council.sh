@@ -34,8 +34,9 @@ img="$(kubectl -n "$NS" get deploy council -o jsonpath='{.spec.template.spec.con
   || fail "image is ${img:-missing}, expected ghcr.io/polyclave/council:$VERSION"
 routes="$(kubectl -n "$NS" get httproute -o name 2>/dev/null | wc -l | tr -d ' ')"
 [ "$routes" = "0" ] && ok "no public route in namespace $NS" || fail "$routes route(s) in namespace $NS: the council must stay internal"
-code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "https://council.$PC_DOMAIN/" || true)"
-[[ "$code" = "000" || "$code" = "404" ]] && ok "https://council.$PC_DOMAIN does not reach it ($code)" || fail "https://council.$PC_DOMAIN answered $code"
+# council.<domain> is the front end (Phase 6.1); the service's own API must not be reachable there
+code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "https://council.$PC_DOMAIN/v1/models" || true)"
+[[ "$code" = "000" || "$code" = "404" ]] && ok "the council's API is not reachable from the internet ($code)" || fail "https://council.$PC_DOMAIN/v1/models answered $code"
 
 say "Keys"
 export ALIAS=council

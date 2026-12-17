@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="__THEME__/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="__THEME__/polyclave.css">
+<link rel="stylesheet" href="/static/app.css">
+<title>Decision record · Polyclave</title>
+<script src="/static/app.js" defer></script>
+<script src="/static/record.js" defer></script>
+</head>
+<body class="light">
+<header class="top">
+  <div class="bar">
+    <a class="brand" href="/"><img src="__THEME__/logo.svg" alt="">Polyclave</a>
+    <nav class="nav" aria-label="Main">
+      <a href="/" data-nav="records">Records</a>
+      <a href="/#brief" data-nav="new">New brief</a>
+      <div class="who">
+        <button type="button" id="who" aria-haspopup="true" aria-expanded="false" aria-label="Account">·</button>
+        <div class="menu" id="who-menu" hidden><div id="who-name"></div><a href="/logout">Sign out</a></div>
+      </div>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc">
+    <article id="doc" aria-live="polite">
+      <div><div class="eyebrow" id="eyebrow">DECISION RECORD</div><h1 id="verdict">Loading…</h1><p class="brief" id="brief"></p></div>
+      <section id="steps-sec" hidden><h2>What to do, in order</h2><ol class="steps" id="steps"></ol></section>
+      <section id="map-sec" hidden>
+        <div class="spread wrap-row"><h2>Who backs which claim</h2><div class="legend"><span class="m-agree">● agrees</span><span class="m-disagree">○ disagrees</span><span class="m-silent">– silent</span></div></div>
+        <div class="map"><table id="map"></table></div>
+      </section>
+      <section id="summary-sec"><h2>The clerk's summary</h2><div class="md summary-md" id="summary"></div></section>
+      <section><h2>Every seat's answer</h2><div class="seats-list" id="seats"></div></section>
+    </article>
+    <aside>
+      <div class="row"><a class="btn" id="follow" href="/">Ask a follow-up</a><button class="btn" type="button" id="print">Print or save as PDF</button></div>
+      <div class="card"><h2>This run</h2><dl id="facts"></dl></div>
+      <div class="card"><h2 class="tight">Where the brief went</h2><p class="note light-note">What each provider keeps of it</p><div class="keeps" id="keeps"></div></div>
+      <div class="dark-card" id="questions" hidden><div class="eyebrow">OPEN QUESTIONS</div><div id="questions-list"></div></div>
+    </aside>
+  </div>
+</main>
+</body>
+</html>

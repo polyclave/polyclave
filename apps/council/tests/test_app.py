@@ -52,8 +52,9 @@ class MemoryRecords:
         return self.runs.get(run_id)
 
 
-def gateway(fail_models=(), think_models=()):
+def gateway(fail_models=(), think_models=(), junk_structure_once=False, no_response_format=False):
     calls = []
+    junk = {"left": 1 if junk_structure_once else 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == "Bearer gw-key"
@@ -66,20 +67,33 @@ def gateway(fail_models=(), think_models=()):
                                   "reasoning_content": "thinking..."}, "finish_reason": "length"}],
                                   "usage": {"completion_tokens": body["max_tokens"]}},
                                   headers={"x-litellm-response-cost": "0.002"})
+        if no_response_format and "response_format" in body:
+            return httpx.Response(400, json={"error": {"message": "response_format not supported"}})
         text = f"answer from {body['model']}"
+        if body["messages"][0]["content"].startswith("You turn a council") and junk["left"]:
+            junk["left"] -= 1
+            text = "Here is the record: verdict is to use Git."
+        elif body["messages"][0]["content"].startswith("You turn a council"):
+            text = json.dumps({"verdict": "Use Git for docs.",
+                               "seats": [{"role": "Architecture", "stance": "Git", "lean": "agree", "point": "p"},
+                                         {"role": "Red team", "stance": "Wiki", "lean": "disagree", "point": "q"},
+                                         {"role": "Nobody", "stance": "x", "lean": "agree", "point": "r"}],
+                               "claims": [{"text": "Git is better", "marks": {"Architecture": "agree", "Red team": "bogus"}}],
+                               "steps": [{"title": "Move docs", "risk": "people stop writing"}],
+                               "open_questions": ["Who owns the docs?"]})
         return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
                                          "usage": {"prompt_tokens": 10, "completion_tokens": 5}},
                               headers={"x-litellm-response-cost": "0.001"})
     return httpx.MockTransport(handler), calls
 
 
-def make_client(config_file, monkeypatch, records=None, fail_models=(), think_models=()):
+def make_client(config_file, monkeypatch, records=None, fail_models=(), think_models=(), **gw):
     monkeypatch.setenv("COUNCIL_CONFIG", config_file)
     monkeypatch.setenv("COUNCIL_API_KEY", KEY)
     monkeypatch.setenv("GATEWAY_KEY", "gw-key")
     monkeypatch.setenv("GATEWAY_URL", "http://gateway")
     monkeypatch.setattr(council_app, "CONFIG_PATH", config_file)
-    transport, calls = gateway(fail_models, think_models)
+    transport, calls = gateway(fail_models, think_models, **gw)
     settings = council_app.Settings.__new__(council_app.Settings)
     settings.api_key, settings.gateway_url, settings.gateway_key, settings.database_url = KEY, "http://gateway", "gw-key", ""
     settings.config = council_app.load_config(config_file)
@@ -120,7 +134,7 @@ def test_council_run_non_streaming(config_file, monkeypatch):
     assert "## The clerk's summary" in text and "answer from clerk-model" in text
     run = d["council_run"]
     assert run["status"] == "complete" and run["stored"] is True
-    assert abs(run["cost_usd"] - 0.004) < 1e-9
+    assert abs(run["cost_usd"] - 0.005) < 1e-9  # 3 seats, the clerk, and the record's structure
     saved = records.runs[run["id"]]
     assert saved["user"] == "u1" and len(saved["seats"]) == 3 and saved["clerk"]["ok"]
     # each seat got its role in the system message and the brief; caps applied
@@ -211,3 +225,58 @@ def test_a_thinking_model_that_never_answers_says_why(config_file, monkeypatch):
         d = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()
     assert "ran out of room while thinking" in d["choices"][0]["message"]["content"]
     assert d["council_run"]["status"] == "partial"
+
+
+def test_record_structure_is_checked_and_stored(config_file, monkeypatch):
+    client, records, _ = make_client(config_file, monkeypatch)
+    with client:
+        run_id = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()["council_run"]["id"]
+    st = records.runs[run_id]["clerk"]["structure"]
+    assert st["verdict"] == "Use Git for docs."
+    assert [x["role"] for x in st["seats"]] == ["Architecture", "Red team"]  # unknown roles dropped
+    assert st["claims"][0]["marks"] == {"Architecture": "agree", "Red team": "silent", "Market": "silent"}
+    assert st["steps"][0]["risk"] == "people stop writing" and st["open_questions"] == ["Who owns the docs?"]
+    assert records.runs[run_id]["seats"][0]["color"] is None or isinstance(records.runs[run_id]["seats"][0]["color"], str)
+
+
+def test_parse_structure_rejects_junk():
+    assert council_app.parse_structure("no json here", ["A"]) is None
+    assert council_app.parse_structure('{"verdict": ""}', ["A"]) is None
+    assert council_app.parse_structure('text before {"verdict": "Yes."} after', ["A"])["verdict"] == "Yes."
+
+
+def test_event_stream_for_the_front_end(config_file, monkeypatch):
+    client, records, _ = make_client(config_file, monkeypatch)
+    with client:
+        with client.stream("POST", "/v1/runs", json={**BRIEF, "user": "web:raj"}, headers=AUTH) as r:
+            assert r.status_code == 200
+            body = "".join(r.iter_text())
+        assert client.post("/v1/runs", json=BRIEF).status_code == 401
+    events = [b.split("\n")[0][7:] for b in body.split("\n\n") if b.startswith("event: ")]
+    assert events[0] == "start" and events.count("seat") == 3
+    assert events[-3:] == ["clerk", "structure", "done"]
+    run = list(records.runs.values())[0]
+    assert run["user"] == "web:raj"
+
+
+def test_parse_structure_skips_thinking_and_stray_braces():
+    text = '<think>maybe {"verdict": "No."}</think>Note {not json}. ```json\n{"Verdict": "Yes.", "steps": []}\n```'
+    assert council_app.parse_structure(text, ["A"])["verdict"] == "Yes."
+    assert council_app.structure_from('{"answer": 1}', ["A"]) == (None, "a JSON object without a verdict")
+
+
+def test_structure_is_asked_again_when_unreadable(config_file, monkeypatch, caplog):
+    client, records, calls = make_client(config_file, monkeypatch, junk_structure_once=True)
+    with client:
+        run_id = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()["council_run"]["id"]
+    assert records.runs[run_id]["clerk"]["structure"]["verdict"] == "Use Git for docs."
+    st_calls = [c for c in calls if c["messages"][0]["content"].startswith("You turn a council")]
+    assert len(st_calls) == 2 and st_calls[0]["response_format"] == {"type": "json_object"}
+    assert "no JSON object" in caplog.text and "Should we use Git" not in caplog.text
+
+
+def test_structure_without_response_format_support(config_file, monkeypatch):
+    client, records, _ = make_client(config_file, monkeypatch, no_response_format=True)
+    with client:
+        run_id = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()["council_run"]["id"]
+    assert records.runs[run_id]["clerk"]["structure"]["verdict"] == "Use Git for docs."
