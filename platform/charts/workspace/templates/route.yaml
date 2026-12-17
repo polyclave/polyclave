@@ -4,7 +4,9 @@
 # session cookie; without it the Gateway sends the visitor straight to sign-in, so LibreChat's own
 # login screen is never drawn. A match with a cookie condition wins over the same path without.
 {{- $backend := dict "name" .Values.backend.service "port" .Values.backend.port }}
-{{- $cookie := printf "(^|[;,]\\s*)%s=" .Values.frontDoor.sessionCookie }}
+{{- /* Envoy matches a header regular expression against the whole value, so the pattern
+covers the cookies before and after this one. */}}
+{{- $cookie := printf "(.*[;,] ?)?%s=.*" .Values.frontDoor.sessionCookie }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
