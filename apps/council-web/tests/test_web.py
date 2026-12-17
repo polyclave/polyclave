@@ -170,3 +170,12 @@ def test_logout_lands_on_the_shared_signed_out_page():
     s2 = webapp.Settings({"PUBLIC_URL": PUBLIC, "OIDC_ISSUER": ISSUER, "OIDC_CLIENT_SECRET": "x",
                            "SESSION_SECRET": "s" * 40, "COUNCIL_API_KEY": "k"})
     assert s2.post_logout_url == PUBLIC + "/signed-out"
+
+
+def test_unknown_pages_get_the_polyclave_not_found_page(monkeypatch):
+    client, _ = make(monkeypatch)
+    r = client.get("/no-such-page")
+    assert r.status_code == 404 and "There is nothing for you at this address" in r.text
+    assert 'href="https://app.example.com/"' in r.text and "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    api = client.get("/api/no-such-thing")
+    assert api.status_code == 404 and api.headers["content-type"].startswith("application/json")
