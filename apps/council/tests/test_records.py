@@ -45,4 +45,11 @@ def test_records_select_and_placement():
         ops = await rec.list(10)
         assert len(ops) == 3 and all(x["has_verdict"] for x in ops)
         assert not any(k in x for x in ops for k in ("brief", "verdict", "leans"))  # no text for the scripts
+        rep = await rec.unreported()
+        assert {r["run_id"] for r in rep} == {a, b, c}
+        one = next(r for r in rep if r["run_id"] == a)
+        assert one["answers"][0] == {"model": "m-a", "kind": "seat", "role": "Architecture", "ok": True,
+                                     "input_tokens": 0, "output_tokens": 0, "seconds": 0}
+        await rec.mark_reported([a, b])
+        assert [r["run_id"] for r in await rec.unreported()] == [c]
     asyncio.run(go())

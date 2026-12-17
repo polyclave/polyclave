@@ -70,6 +70,9 @@ class Settings:
         # the library service (ADR 0022): folders, their rules, and where each record sits
         self.library_url = os.environ.get("LIBRARY_URL", "http://library.library.svc:8000").rstrip("/")
         self.library_key = os.environ.get("LIBRARY_API_KEY", "")
+        # the catalog service (ADR 0022): models, prices, typical answers, estimates and the budget
+        self.catalog_url = os.environ.get("CATALOG_URL", "http://catalog.catalog.svc:8000").rstrip("/")
+        self.catalog_key = os.environ.get("CATALOG_API_KEY", "")
         self.config = load_config()
         if not self.api_key or not self.gateway_key:
             raise RuntimeError("COUNCIL_API_KEY and GATEWAY_KEY must be set")
@@ -97,6 +100,9 @@ ALTER TABLE council_runs ADD COLUMN IF NOT EXISTS rules jsonb;
 -- library were moved there by 66-move-folders-to-library.sh, so they start as placed.
 ALTER TABLE council_runs ADD COLUMN IF NOT EXISTS placed boolean NOT NULL DEFAULT true;
 ALTER TABLE council_runs ALTER COLUMN placed SET DEFAULT false;
+-- whether the catalog has been told the run's cost and answer counts (Phase 7.1 step 2). Earlier
+-- runs start as not reported, so the catalog learns typical answers and this month's spend from them.
+ALTER TABLE council_runs ADD COLUMN IF NOT EXISTS reported boolean NOT NULL DEFAULT false;
 """
 
 
@@ -139,6 +145,20 @@ class Records:
         async with await self._conn() as conn:
             await conn.execute("UPDATE council_runs SET placed = true WHERE id = %s", (run_id,))
             await conn.commit()
+
+    async def mark_reported(self, run_ids: list[str]) -> None:
+        async with await self._conn() as conn:
+            await conn.execute("UPDATE council_runs SET reported = true WHERE id = ANY(%s::uuid[])", (run_ids,))
+            await conn.commit()
+
+    async def unreported(self, limit: int = 200) -> list[dict[str, Any]]:
+        """Runs the catalog has not been told about yet, as reports: counts and times only."""
+        await self.ensure_schema()
+        async with await self._conn() as conn:
+            cur = await conn.execute("SELECT id, user_ref, created_at, cost_usd, seats, clerk FROM council_runs"
+                                     " WHERE NOT reported ORDER BY created_at LIMIT %s", (limit,))
+            rows = await cur.fetchall()
+        return [catalog_report(str(r[0]), r[1], r[2].isoformat(), float(r[3]), r[4] or [], r[5] or {}) for r in rows]
 
     async def unplaced(self, limit: int = 100) -> list[dict[str, Any]]:
         """Records the library has not been told about yet (it was down when they were kept)."""
@@ -454,6 +474,53 @@ class LibraryClient:
             return False
 
 
+def catalog_report(run_id: str, user: str | None, at: str, cost: float, seats: list[dict[str, Any]],
+                   clerk: dict[str, Any]) -> dict[str, Any]:
+    """What the catalog learns from a run: its cost and each answer's counts and time, never text."""
+    def one(a: dict[str, Any], kind: str) -> dict[str, Any]:
+        return {"model": a.get("model"), "kind": kind, "role": a.get("role"), "ok": bool(a.get("ok")),
+                "input_tokens": a.get("input_tokens") or 0, "output_tokens": a.get("output_tokens") or 0,
+                "seconds": a.get("seconds") or 0}
+    answers = [one(a, "seat") for a in seats if a.get("model")]
+    if clerk.get("model"):
+        answers.append(one(clerk, "clerk"))
+    return {"run_id": run_id, "user": user, "at": at, "cost_usd": cost, "answers": answers}
+
+
+class CatalogClient:
+    """Asks the catalog for an estimate before a run, and reports each run's cost and counts after."""
+
+    def __init__(self, settings: "Settings", client: httpx.AsyncClient) -> None:
+        self.s, self.client = settings, client
+
+    def _headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.s.catalog_key}"}
+
+    async def estimate(self, body: dict[str, Any]) -> dict[str, Any] | None:
+        """The catalog's estimate, or None when it cannot be reached (the gateway's monthly limit
+        still applies, so a run is not stopped for that)."""
+        if not self.s.catalog_key:
+            return None
+        try:
+            r = await self.client.post(f"{self.s.catalog_url}/v1/estimate", json=body, headers=self._headers(), timeout=10)
+        except httpx.HTTPError as e:
+            log.warning("no estimate from the catalog: %s", type(e).__name__)
+            return None
+        if r.status_code != 200:
+            log.warning("no estimate from the catalog: HTTP %s", r.status_code)
+            return None
+        return r.json()
+
+    async def report(self, rows: list[dict[str, Any]]) -> bool:
+        if not self.s.catalog_key or not rows:
+            return False
+        try:
+            r = await self.client.post(f"{self.s.catalog_url}/v1/runs", json=rows, headers=self._headers(), timeout=15)
+            return r.status_code == 200
+        except httpx.HTTPError:
+            return False
+
+
 def apply_constraints(seats: list[dict[str, Any]], c: dict[str, Any]) -> dict[str, Any]:
     """The seats a brief may reach under a folder's constraints: the roles it allows, and, with
     zero-retention, only seats whose provider keeps nothing. The council enforces this."""
@@ -471,6 +538,29 @@ class Council:
         self.client = client
         self.slots = asyncio.Semaphore(settings.config["limits"]["concurrentRuns"])
         self.library = LibraryClient(settings, client)
+        self.catalog = CatalogClient(settings, client)
+
+    async def estimate(self, brief_chars: int, roles: list[str] | None, max_tokens: int | None = None,
+                       zero_retention: bool = False) -> dict[str, Any] | None:
+        """The catalog's estimate for the seats this council would convene."""
+        cfg = self.s.config
+        seats = [x for x in cfg["seats"] if roles is None or x["role"] in roles]
+        return await self.catalog.estimate({
+            "brief_chars": brief_chars, "zero_retention": zero_retention,
+            "seats": [{"role": x["role"], "model": x["model"]} for x in seats],
+            "clerk": {"model": cfg["clerk"]["model"]},
+            "seat_max_tokens": min(max_tokens or cfg["limits"]["seatMaxTokens"], cfg["limits"]["seatMaxTokens"]),
+            "clerk_max_tokens": min(max_tokens or cfg["limits"]["clerkMaxTokens"], cfg["limits"]["clerkMaxTokens"])})
+
+    async def check_budget(self, convo: list[dict[str, Any]], roles: list[str] | None, max_tokens: int | None) -> None:
+        """Refuses a run whose typical cost is more than is left of the month's budget (the
+        catalog's rule). If the catalog cannot be reached the run goes ahead: the gateway's monthly
+        limit still stops spending."""
+        e = await self.estimate(sum(len(_text_of(m)) for m in convo), roles, max_tokens)
+        if e is not None and not e.get("fits", True):
+            b = e.get("budget") or {}
+            raise HTTPException(402, "not enough budget left this month: this run would cost about "
+                                f"${e['about_usd']:.3f} and ${b.get('left_usd', 0):.2f} of ${b.get('limit_usd', 0):.0f} is left")
 
     def check_brief(self, convo: list[dict[str, Any]]) -> None:
         if not any(m.get("role") == "user" and _text_of(m).strip() for m in convo):
@@ -593,25 +683,45 @@ class Council:
                     await self.records.mark_placed(run_id)
                 except Exception as e:
                     log.warning("run %s: placed in the library, not marked here: %s", run_id, type(e).__name__)
+        if run["stored"]:
+            # tell the catalog the cost and answer counts; if it cannot be reached, the reconciler retries
+            if await self.catalog.report([catalog_report(run_id, user, datetime.now(timezone.utc).isoformat(),
+                                                         run["cost_usd"], final, clerk)]):
+                try:
+                    await self.records.mark_reported([run_id])
+                except Exception as e:
+                    log.warning("run %s: reported to the catalog, not marked here: %s", run_id, type(e).__name__)
         log.info("run %s: %s, %d/%d seats, clerk %s, $%.4f, %.1fs", run_id, run["status"], answered, len(seats),
                  "ok" if clerk["ok"] else "failed", cost, run["duration_ms"] / 1000)
         yield "done", run
 
 
 async def reconcile(council: "Council", records: Records, every: float = 300) -> None:
-    """Tells the library about records it missed (it was down when they were kept), every 5 minutes.
-    Until then those records are not listed anywhere, which is the safe side."""
+    """Tells the library about records it missed and the catalog about runs it missed (each was
+    down when they were kept), every 5 minutes. Until then those records are not listed anywhere,
+    which is the safe side."""
     while True:
-        try:
-            rows = await records.unplaced()
-            if rows and await council.library.place(rows):
-                for r in rows:
-                    await records.mark_placed(r["run_id"])
-                log.info("reconciled %d record(s) with the library", len(rows))
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:  # try again next time
-            log.warning("reconcile with the library failed: %s", type(e).__name__)
+        if council.s.library_key:
+            try:
+                rows = await records.unplaced()
+                if rows and await council.library.place(rows):
+                    for r in rows:
+                        await records.mark_placed(r["run_id"])
+                    log.info("reconciled %d record(s) with the library", len(rows))
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # try again next time
+                log.warning("reconcile with the library failed: %s", type(e).__name__)
+        if council.s.catalog_key:
+            try:
+                rows = await records.unreported()
+                if rows and await council.catalog.report(rows):
+                    await records.mark_reported([r["run_id"] for r in rows])
+                    log.info("reported %d run(s) to the catalog", len(rows))
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log.warning("reporting to the catalog failed: %s", type(e).__name__)
         await asyncio.sleep(every)
 
 
@@ -629,7 +739,8 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
         state["client"] = httpx.AsyncClient(transport=transport) if transport else httpx.AsyncClient()
         state["council"] = Council(s, state["records"], state["client"])
         log.info("council %s ready: %d seats, clerk %s", VERSION, len(s.config["seats"]), s.config["clerk"]["model"])
-        task = asyncio.create_task(reconcile(state["council"], state["records"])) if s.library_key else None
+        task = (asyncio.create_task(reconcile(state["council"], state["records"]))
+                if s.library_key or s.catalog_key else None)
         yield
         if task:
             task.cancel()
@@ -691,7 +802,39 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
         cfg = state["settings"].config
         return {"seats": [{"role": x["role"], "model": x["model"], "color": x.get("color"), "keeps": x.get("keeps")}
                           for x in cfg["seats"]],
-                "clerk": {"model": cfg["clerk"]["model"]}}
+                "clerk": {"model": cfg["clerk"]["model"]},
+                # the answer limits, for estimates ("at most")
+                "limits": {"seat_max_tokens": cfg["limits"]["seatMaxTokens"],
+                           "clerk_max_tokens": cfg["limits"]["clerkMaxTokens"]}}
+
+    @app.post("/v1/estimate")
+    async def estimate_run(request: Request):
+        """Before convening: the price, time and budget for the seats a brief in this folder would
+        reach (the library's rules, the catalog's prices). {brief_chars, folder_id, user}"""
+        authorize(request)
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "body is not JSON")
+        if not isinstance(body, dict):
+            raise HTTPException(400, "body must be a JSON object")
+        council: Council = state["council"]
+        user = body.get("user") if isinstance(body.get("user"), str) else None
+        folder = body.get("folder_id") or None
+        if folder is not None:
+            try:
+                folder = str(uuid.UUID(str(folder)))
+            except ValueError:
+                raise HTTPException(404, "no such folder")
+        rules = apply_constraints(seats_cfg(), await council.library.rules(user, folder))
+        try:
+            chars = max(0, min(int(body.get("brief_chars") or 0), state["settings"].config["limits"]["maxBriefChars"]))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "brief_chars is a number")
+        e = await council.estimate(chars, rules["seats"], None, bool(rules.get("zero_retention")))
+        if e is None:
+            raise HTTPException(503, "no estimate right now: the catalog did not answer")
+        return e
 
     @app.get("/v1/runs")
     async def list_runs(request: Request, limit: int = 20):
@@ -754,6 +897,7 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
         if not rules["seats"]:
             raise HTTPException(400, "no seat may answer in that folder; change its settings")
         tags = [str(t)[:32] for t in (body.get("tags") or []) if isinstance(t, str) and t.strip()][:12]
+        await council.check_budget(convo, rules["seats"], None)
         if council.slots.locked():
             raise HTTPException(429, "the council is busy with other runs; try again in a minute")
 
@@ -802,6 +946,7 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
 
         council: Council = state["council"]
         council.check_brief(convo)
+        await council.check_budget(convo, None, max_tokens)
         if council.slots.locked():
             raise HTTPException(429, "the council is busy with other runs; try again in a minute")
 

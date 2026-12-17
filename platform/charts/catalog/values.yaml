@@ -1,0 +1,29 @@
+# The catalog service (apps/catalog): the models a council can use, what each costs and keeps, how
+# long its answers typically are and take, estimates before convening and the month's budget, in
+# its own database. Phase 7.1 step 2, ADR 0022. Internal only: the council service and the council
+# front end call it at catalog.catalog.svc:8000.
+# Set by the app of apps (platform/apps): cloud and domain.
+cloud: do
+domain: polyclave.com
+
+# Built from apps/catalog by .github/workflows/catalog-image.yml; the tag is apps/catalog/VERSION.
+image: ghcr.io/polyclave/catalog:0.1.0
+
+# The models, prices and data terms are read from the model gateway (platform/charts/models).
+gatewayUrl: http://litellm.models.svc:4000
+# The council's monthly budget in US dollars: the same figure as the council key's maxUsd in
+# platform/charts/models/values.yaml (change both together). The gateway enforces that limit; the
+# catalog refuses a run before it starts when its typical cost is more than is left.
+budgetUsd: 100
+
+# Secrets come from catalog-env (scripts/do/61-write-secrets.sh): CATALOG_API_KEY (what the
+# council service and the front end present), GATEWAY_KEY (the catalog's own gateway key, registered
+# by 82-gateway-keys.sh; it reads the model list and calls no model) and DATABASE_URL (the catalog
+# database, private network).
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 384Mi

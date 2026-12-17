@@ -31,7 +31,7 @@ def token(claims):
 
 
 def make(monkeypatch, roles=("workspace-user",)):
-    seen = {"council": [], "library": []}
+    seen = {"council": [], "library": [], "catalog": []}
 
     def handler(req: httpx.Request) -> httpx.Response:
         url = str(req.url)
@@ -62,9 +62,16 @@ def make(monkeypatch, roles=("workspace-user",)):
             if req.url.path == "/v1/runs/select":
                 body = json.loads(req.content)
                 return httpx.Response(200, json={"runs": [{"id": i, "verdict": "v"} for i in body["ids"]], "more": False})
+            if req.url.path == "/v1/estimate":
+                body = json.loads(req.content)
+                return httpx.Response(200, json={"about_usd": 0.05, "got": body})
             if req.url.path == "/v1/seats":
                 return httpx.Response(200, json={"seats": [{"role": "A", "keeps": "nothing"}]})
             return httpx.Response(404, json={"detail": "no such run"})
+        if req.url.host == "catalog":
+            assert req.headers["authorization"] == "Bearer catalog-key"
+            seen["catalog"].append((req.method, req.url.path))
+            return httpx.Response(200, json={"left_usd": 61.4} if req.url.path == "/v1/budget" else {"models": []})
         if req.url.host == "library":
             assert req.headers["authorization"] == "Bearer library-key"
             seen["library"].append((req.method, req.url.path, req.url.params.get("user")))
@@ -83,7 +90,8 @@ def make(monkeypatch, roles=("workspace-user",)):
     s = webapp.Settings({"PUBLIC_URL": PUBLIC, "OIDC_ISSUER": ISSUER, "OIDC_CLIENT_SECRET": "web-secret",
                          "SESSION_SECRET": "x" * 64, "COUNCIL_URL": "http://council:8000",
                          "COUNCIL_API_KEY": "council-key", "THEME_URL": "https://app.example.com/theme",
-                         "LIBRARY_URL": "http://library:8000", "LIBRARY_API_KEY": "library-key"})
+                         "LIBRARY_URL": "http://library:8000", "LIBRARY_API_KEY": "library-key",
+                         "CATALOG_URL": "http://catalog:8000", "CATALOG_API_KEY": "catalog-key"})
     app = webapp.create_app(s, transport=httpx.MockTransport(handler), jwks_client=FakeJwks())
     return TestClient(app, base_url=PUBLIC), seen
 
@@ -185,6 +193,13 @@ def test_folder_calls_carry_the_signed_in_person_and_changes_need_this_site(monk
     assert client.patch("/api/folders/not-an-id", json={}, headers={"origin": PUBLIC}).status_code == 404
     method, path, who = seen["library"][-1]
     assert (method, path, who) == ("POST", "/v1/folders", "web:raj")
+    # the catalog's models and budget; an estimate goes through the council, the person from the session
+    assert client.get("/api/budget").json() == {"left_usd": 61.4}
+    assert client.get("/api/models").json() == {"models": []}
+    got = client.post("/api/estimate", json={"brief_chars": 900, "user": "web:someone-else"},
+                      headers={"origin": PUBLIC}).json()["got"]
+    assert got == {"brief_chars": 900, "folder_id": None, "user": "web:raj"}
+    assert client.post("/api/estimate", json={"brief_chars": 9}).status_code == 403  # another site
     # a list: the library's selection, the council's summaries, only records the library places
     listed = client.get("/api/runs?folder=all").json()["runs"]
     assert [r["id"] for r in listed] == ["r-visible"] and listed[0]["folder_path"] == "Unfiled"
@@ -209,11 +224,11 @@ def test_sign_out_ends_the_keycloak_session(monkeypatch):
 
 def test_logout_lands_on_the_shared_signed_out_page():
     s = webapp.Settings({"PUBLIC_URL": PUBLIC, "OIDC_ISSUER": ISSUER, "OIDC_CLIENT_SECRET": "x",
-                          "SESSION_SECRET": "s" * 40, "COUNCIL_API_KEY": "k", "LIBRARY_API_KEY": "l",
+                          "SESSION_SECRET": "s" * 40, "COUNCIL_API_KEY": "k", "LIBRARY_API_KEY": "l", "CATALOG_API_KEY": "c",
                           "POST_LOGOUT_URL": "https://app.example.com/signed-out"})
     assert s.post_logout_url == "https://app.example.com/signed-out"
     s2 = webapp.Settings({"PUBLIC_URL": PUBLIC, "OIDC_ISSUER": ISSUER, "OIDC_CLIENT_SECRET": "x",
-                           "SESSION_SECRET": "s" * 40, "COUNCIL_API_KEY": "k", "LIBRARY_API_KEY": "l"})
+                           "SESSION_SECRET": "s" * 40, "COUNCIL_API_KEY": "k", "LIBRARY_API_KEY": "l", "CATALOG_API_KEY": "c"})
     assert s2.post_logout_url == PUBLIC + "/signed-out"
 
 

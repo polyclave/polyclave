@@ -57,6 +57,13 @@ class MemoryRecords:
     async def unplaced(self, limit=100):
         return []
 
+    async def mark_reported(self, run_ids):
+        for i in run_ids:
+            self.runs[i]["reported"] = True
+
+    async def unreported(self, limit=200):
+        return []
+
     async def select(self, ids, q, limit, offset):
         return [{"id": i} for i in ids if i in self.runs][offset:offset + limit], False
 
@@ -96,7 +103,7 @@ def gateway(fail_models=(), think_models=(), junk_structure_once=False, no_respo
     return httpx.MockTransport(handler), calls
 
 
-def make_client(config_file, monkeypatch, records=None, fail_models=(), think_models=(), library=None, **gw):
+def make_client(config_file, monkeypatch, records=None, fail_models=(), think_models=(), library=None, catalog=None, **gw):
     monkeypatch.setenv("COUNCIL_CONFIG", config_file)
     monkeypatch.setenv("COUNCIL_API_KEY", KEY)
     monkeypatch.setenv("GATEWAY_KEY", "gw-key")
@@ -107,12 +114,15 @@ def make_client(config_file, monkeypatch, records=None, fail_models=(), think_mo
     settings.api_key, settings.gateway_url, settings.gateway_key, settings.database_url = KEY, "http://gateway", "gw-key", ""
     settings.config = council_app.load_config(config_file)
     settings.library_url, settings.library_key = "http://library", ("lib-key" if library else "")
-    if library:  # a fake library service next to the fake gateway
+    settings.catalog_url, settings.catalog_key = "http://catalog", ("cat-key" if catalog else "")
+    if library or catalog:  # fake library and catalog services next to the fake gateway
         gw_transport = transport
 
         def both(request):
             if request.url.host == "library":
                 return library(request)
+            if request.url.host == "catalog":
+                return catalog(request)
             return gw_transport.handle_request(request)
         transport = httpx.MockTransport(both)
     records = records or MemoryRecords()
@@ -351,3 +361,52 @@ def test_apply_constraints():
     assert council_app.apply_constraints(seats, {"roles": None, "zero_retention": False})["seats"] == ["A", "B", "C"]
     r = council_app.apply_constraints(seats, {"roles": ["A", "B"], "zero_retention": True})
     assert r["seats"] == ["A"] and r["limited"]
+
+
+def test_catalog_budget_and_reports(config_file, monkeypatch):
+    seen = {"estimates": [], "reports": []}
+    left = {"usd": 50.0}
+
+    def catalog(request):
+        assert request.headers["authorization"] == "Bearer cat-key"
+        body = json.loads(request.content)
+        if request.url.path == "/v1/estimate":
+            seen["estimates"].append(body)
+            about = 0.05
+            return httpx.Response(200, json={"about_usd": about, "max_usd": 0.2, "fits": about <= left["usd"],
+                                             "budget": {"left_usd": left["usd"], "limit_usd": 100}})
+        if request.url.path == "/v1/runs":
+            seen["reports"].append(body)
+            return httpx.Response(200, json={"reported": len(body)})
+        return httpx.Response(404)
+
+    client, records, _ = make_client(config_file, monkeypatch, catalog=catalog)
+    with client:
+        r = client.post("/v1/chat/completions", headers=AUTH, json=BRIEF)
+        assert r.status_code == 200
+        e = seen["estimates"][-1]
+        assert e["brief_chars"] == len("Should we use Git for docs?") and e["clerk"]["model"]
+        assert len(e["seats"]) == len(client.get("/v1/seats", headers=AUTH).json()["seats"])
+        report = seen["reports"][-1][0]
+        assert report["cost_usd"] >= 0 and {a["kind"] for a in report["answers"]} == {"seat", "clerk"}
+        assert not any("text" in a for a in report["answers"])  # counts and times only
+        assert records.runs[report["run_id"]]["reported"] is True
+        assert client.get("/v1/seats", headers=AUTH).json()["limits"]["seat_max_tokens"] > 0
+        left["usd"] = 0.01
+        r = client.post("/v1/chat/completions", headers=AUTH, json=BRIEF)
+        assert r.status_code == 402 and "budget" in r.json()["detail"]
+        # an estimate before convening: Unfiled, every seat
+        n = len(seen["estimates"])
+        r = client.post("/v1/estimate", headers=AUTH, json={"brief_chars": 800, "user": "web:mars"})
+        assert r.status_code == 200 and r.json()["about_usd"] == 0.05
+        assert seen["estimates"][n]["brief_chars"] == 800 and seen["estimates"][n]["zero_retention"] is False
+        assert client.post("/v1/estimate", headers=AUTH, json={"folder_id": "x"}).status_code == 404
+
+
+def test_catalog_down_does_not_stop_a_run(config_file, monkeypatch):
+    def catalog(request):
+        raise httpx.ConnectError("down")
+    client, records, _ = make_client(config_file, monkeypatch, catalog=catalog)
+    with client:
+        assert client.post("/v1/chat/completions", headers=AUTH, json=BRIEF).status_code == 200
+        assert not any(r.get("reported") for r in records.runs.values())

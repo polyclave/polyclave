@@ -40,6 +40,8 @@ spec:
               value: {{ .Values.gatewayUrl }}
             - name: LIBRARY_URL
               value: {{ .Values.libraryUrl }}
+            - name: CATALOG_URL
+              value: {{ .Values.catalogUrl }}
           envFrom:
             - secretRef:
                 name: council-env

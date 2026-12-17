@@ -53,6 +53,9 @@ class Settings:
         # the library service (ADR 0022): folders, their rules, where records sit, saved briefs
         self.library_url = e.get("LIBRARY_URL", "http://library.library.svc:8000").rstrip("/")
         self.library_key = e.get("LIBRARY_API_KEY", "")
+        # the catalog service (ADR 0022): models, prices, typical answers and the month's budget
+        self.catalog_url = e.get("CATALOG_URL", "http://catalog.catalog.svc:8000").rstrip("/")
+        self.catalog_key = e.get("CATALOG_API_KEY", "")
         self.required_role = e.get("REQUIRED_ROLE", "workspace-user")
         self.session_hours = float(e.get("SESSION_HOURS", "8"))
         self.theme_url = e.get("THEME_URL", "").rstrip("/")
@@ -60,7 +63,8 @@ class Settings:
         self.post_logout_url = e.get("POST_LOGOUT_URL", "").rstrip("/") or f"{self.public_url}/signed-out"
         missing = [k for k, v in {"PUBLIC_URL": self.public_url, "OIDC_ISSUER": self.issuer,
                                   "OIDC_CLIENT_SECRET": self.client_secret, "SESSION_SECRET": self.session_secret,
-                                  "COUNCIL_API_KEY": self.council_key, "LIBRARY_API_KEY": self.library_key}.items() if not v]
+                                  "COUNCIL_API_KEY": self.council_key, "LIBRARY_API_KEY": self.library_key,
+                                  "CATALOG_API_KEY": self.catalog_key}.items() if not v]
         if missing:
             raise RuntimeError("missing settings: " + ", ".join(missing))
         if len(self.session_secret) < 32:
@@ -315,7 +319,9 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             raise HTTPException(403, "requests must come from this site")
 
     library_headers = {"Authorization": f"Bearer {s.library_key}"}
-    services = {"council": (s.council_url, council_headers), "library": (s.library_url, library_headers)}
+    catalog_headers = {"Authorization": f"Bearer {s.catalog_key}"}
+    services = {"council": (s.council_url, council_headers), "library": (s.library_url, library_headers),
+                "catalog": (s.catalog_url, catalog_headers)}
 
     async def call(svc: str, method: str, path: str, sess: dict[str, Any] | None, params: dict[str, Any] | None = None,
                    body: Any = None) -> tuple[int, Any]:
@@ -364,6 +370,30 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     async def seats(request: Request):
         need_session(request)
         return await relay("council", "GET", "/v1/seats", None)
+
+    @app.get("/api/models")
+    async def models(request: Request):
+        need_session(request)
+        return await relay("catalog", "GET", "/v1/models", None)
+
+    @app.get("/api/budget")
+    async def budget(request: Request):
+        need_session(request)
+        return await relay("catalog", "GET", "/v1/budget", None)
+
+    @app.post("/api/estimate")
+    async def estimate(request: Request):
+        """Price, time and budget before convening, for the seats the folder's rules leave in."""
+        sess = need_session(request)
+        same_site(request)
+        body = await body_of(request)
+        folder = body.get("folder_id") if isinstance(body.get("folder_id"), str) and body.get("folder_id") else None
+        try:
+            chars = max(0, int(body.get("brief_chars") or 0))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "brief_chars is a number")
+        return await relay("council", "POST", "/v1/estimate", None,
+                           body={"brief_chars": chars, "folder_id": folder, "user": person(sess)})
 
     @app.get("/api/runs")
     async def runs(request: Request, limit: int = 30, offset: int = 0, folder: str = "all",

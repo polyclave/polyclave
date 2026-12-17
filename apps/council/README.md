@@ -40,6 +40,20 @@ Since Phase 7.1 step 1 ([ADR 0022](../../adr/0022-service-boundaries.md)) folder
 
 The record keeps a copy of the rules that applied (`rules`). Phase 7.0's tables (`council_folders`, `council_drafts`) and columns (`folder_id`, `tags`, `archived_at`) stay in the database unused after `scripts/do/66-move-folders-to-library.sh` copies them to the library; a later release drops them.
 
+## Estimates and the budget: the catalog service
+
+Since Phase 7.1 step 2 the catalog service ([`apps/catalog`](../catalog/)) owns the models' prices, typical answers, estimates and the month's budget.
+
+- **Before a run** (front end and workspace alike) the council asks the catalog for an estimate of the seats that would answer and refuses the run if its typical cost is more than is left this month (HTTP 402). If the catalog cannot be reached the run goes ahead: the gateway's monthly limit still stops spending.
+- **After a run** it reports the run's cost and each answer's model, tokens and seconds (never text) and marks the run reported (`reported`). The background pass every five minutes reports any run missed; on the first start of 0.5.0 it reports every earlier run, so the catalog learns typical answers and this month's spend from them.
+- **Settings:** `CATALOG_URL` (default `http://catalog.catalog.svc:8000`) and `CATALOG_API_KEY` (in `council-env`).
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /v1/estimate` | `{brief_chars, folder_id, user}`: the catalog's estimate for the seats a brief in that folder would reach |
+
+`GET /v1/seats` also gives the answer limits (`limits.seat_max_tokens`, `limits.clerk_max_tokens`).
+
 ## Privacy
 
 Prompt and answer text never reaches the logs: only run ids, counts, costs and timings. The decision record is the one place a run is kept, in the platform's own database on the private network. Which seats may see confidential material is decided per provider in [ADR 0016](../../adr/0016-provider-data-terms.md).

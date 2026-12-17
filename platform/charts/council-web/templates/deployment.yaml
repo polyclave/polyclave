@@ -44,6 +44,8 @@ spec:
               value: {{ .Values.councilUrl | quote }}
             - name: LIBRARY_URL
               value: {{ .Values.libraryUrl | quote }}
+            - name: CATALOG_URL
+              value: {{ .Values.catalogUrl | quote }}
             - name: REQUIRED_ROLE
               value: {{ .Values.requiredRole | quote }}
             - name: SESSION_HOURS
