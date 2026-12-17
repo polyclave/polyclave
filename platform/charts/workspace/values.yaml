@@ -18,3 +18,13 @@ requestTimeout: 900s
 rateLimits:
   signInPerMinute: 20            # /oauth/ (starting and finishing a Keycloak sign-in)
   allPerMinute: 600              # everything else on chat.<domain>
+
+# The front door (Phase 6.3, ADR 0020): a page request without LibreChat's session cookie is sent
+# straight to sign-in by the Gateway, so the browser never draws LibreChat's own login screen.
+# Its files, API, sign-in and error paths are never redirected.
+frontDoor:
+  sessionCookie: refreshToken    # set by LibreChat after an OpenID sign-in, cleared on sign-out
+  signInPath: /oauth/openid      # starts LibreChat's Keycloak sign-in
+  pages:                         # page addresses checked at the front door
+    - {type: Exact, value: /}
+    - {type: PathPrefix, value: /c/}

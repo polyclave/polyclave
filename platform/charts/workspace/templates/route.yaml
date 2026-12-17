@@ -1,5 +1,12 @@
 # chat.<domain>: everything goes to LibreChat, which lets in only people Keycloak signs in with
 # the realm role workspace-user. The annotation lets external-dns publish the name.
+# Front door (Phase 6.3, ADR 0020): the pages in frontDoor.pages go to LibreChat only with its
+# session cookie; without it the Gateway sends the visitor straight to sign-in, so LibreChat's own
+# login screen is never drawn. A match with a cookie condition wins over the same path without.
+{{- $backend := dict "name" .Values.backend.service "port" .Values.backend.port }}
+{{- /* Envoy matches a header regular expression against the whole value, so the pattern
+covers the cookies before and after this one. */}}
+{{- $cookie := printf "(.*[;,] ?)?%s=.*" .Values.frontDoor.sessionCookie }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -15,8 +22,39 @@ spec:
   hostnames:
     - {{ printf "%s.%s" .Values.host .Values.domain | quote }}
   rules:
+    # signed in: the pages go to LibreChat
+    - matches:
+        {{- range .Values.frontDoor.pages }}
+        - path:
+            type: {{ .type }}
+            value: {{ .value | quote }}
+          headers:
+            - type: RegularExpression
+              name: Cookie
+              value: {{ $cookie | quote }}
+        {{- end }}
+      backendRefs:
+        - name: {{ $backend.name }}
+          port: {{ $backend.port }}
+      timeouts:
+        request: {{ .Values.requestTimeout }}
+    # not signed in: the pages go straight to sign-in
+    - matches:
+        {{- range .Values.frontDoor.pages }}
+        - path:
+            type: {{ .type }}
+            value: {{ .value | quote }}
+        {{- end }}
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            path:
+              type: ReplaceFullPath
+              replaceFullPath: {{ .Values.frontDoor.signInPath | quote }}
+            statusCode: 302
+    # everything else (files, API, sign-in, errors) goes to LibreChat
     - backendRefs:
-        - name: {{ .Values.backend.service }}
-          port: {{ .Values.backend.port }}
+        - name: {{ $backend.name }}
+          port: {{ $backend.port }}
       timeouts:
         request: {{ .Values.requestTimeout }}

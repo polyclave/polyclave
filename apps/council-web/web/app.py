@@ -26,6 +26,7 @@ import jwt
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 log = logging.getLogger("council-web")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
@@ -236,7 +237,10 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
 
     # ---------------------------------------------------------------- pages
 
+    # the About page's address: the theme lives at <app>/theme
+    app_url = s.theme_url[: -len("/theme")] if s.theme_url.endswith("/theme") else s.public_url
     pages = {p.name: p.read_text(encoding="utf-8").replace("__THEME__", s.theme_url or "/static")
+             .replace("__APP__", app_url)
              for p in (HERE / "pages").glob("*.html")}
 
     def page(name: str) -> Response:
@@ -263,6 +267,15 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     @app.get("/signed-out")
     async def signed_out():
         return page("signed-out.html")
+
+    # Unknown pages get the Polyclave "not found" page (Phase 6.3); the API keeps JSON errors.
+    @app.exception_handler(StarletteHTTPException)
+    async def not_found(request: Request, exc: StarletteHTTPException):
+        if exc.status_code == 404 and not request.url.path.startswith("/api/"):
+            r = page("not-found.html")
+            r.status_code = 404
+            return r
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
 
     # ---------------------------------------------------------------- API (session required)
 
