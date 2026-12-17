@@ -18,6 +18,16 @@ permissions:
 jobs:
   council:
     runs-on: ubuntu-latest
+    services:
+      # a throwaway database for the folder, tag and archive tests
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: council_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     defaults:
       run:
         working-directory: apps/council
@@ -27,6 +37,8 @@ jobs:
         with:
           python-version: "3.13"
       - name: tests
+        env:
+          COUNCIL_TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/council_test
         run: |
           pip install --quiet --require-hashes --no-deps -r requirements.txt
           pip install --quiet pytest==9.2.0

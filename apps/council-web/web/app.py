@@ -17,6 +17,7 @@ import logging
 import os
 import secrets
 import time
+import uuid
 from pathlib import Path
 from typing import Any, AsyncIterator
 from urllib.parse import urlencode, urlsplit
@@ -149,7 +150,8 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         if secure:
             resp.headers["Strict-Transport-Security"] = "max-age=31536000"
-        if request.url.path.startswith("/api/") or request.url.path in ("/", "/run") or request.url.path.startswith("/records/"):
+        if (request.url.path.startswith(("/api/", "/records/", "/folders/"))
+                or request.url.path in ("/", "/run", "/new")):
             resp.headers["Cache-Control"] = "no-store"
         return resp
 
@@ -256,6 +258,18 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     async def home(request: Request):
         return signed_in_page(request, "index.html")
 
+    @app.get("/new")
+    async def new_page(request: Request):
+        return signed_in_page(request, "new.html")
+
+    @app.get("/folders/{folder_id}")
+    async def folder_page(request: Request, folder_id: str):
+        return signed_in_page(request, "folder.html")
+
+    @app.get("/folders/{folder_id}/settings")
+    async def settings_page(request: Request, folder_id: str):
+        return signed_in_page(request, "settings.html")
+
     @app.get("/run")
     async def run_page(request: Request):
         return signed_in_page(request, "run.html")
@@ -287,49 +301,131 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         return {"name": sess["name"], "username": sess["username"], "admin": sess["admin"], "version": VERSION,
                 "theme": s.theme_url}
 
-    @app.get("/api/runs")
-    async def runs(request: Request, limit: int = 30):
-        need_session(request)
-        r = await client.get(f"{s.council_url}/v1/runs", params={"limit": max(1, min(limit, 100))},
-                             headers=council_headers, timeout=20)
-        return JSONResponse(r.json(), status_code=r.status_code)
+    def person(sess: dict[str, Any]) -> str:
+        # who the council service applies folder rules for; set here from the signed-in session,
+        # never taken from the browser
+        return f"web:{sess['username']}"
 
-    @app.get("/api/runs/{run_id}")
-    async def one_run(request: Request, run_id: str):
-        need_session(request)
-        r = await client.get(f"{s.council_url}/v1/runs/{run_id}", headers=council_headers, timeout=20)
-        if r.status_code != 200:
-            raise HTTPException(r.status_code if r.status_code in (404,) else 502, "no such record")
-        return r.json()
-
-    @app.post("/api/runs")
-    async def convene(request: Request):
-        sess = need_session(request)
-        # same-site only: the page itself, never another site posting with the visitor's cookie
+    def same_site(request: Request) -> None:
+        # changes come from the page itself, never another site posting with the visitor's cookie
         if request.headers.get("origin") != s.public_url:
             raise HTTPException(403, "requests must come from this site")
+
+    async def relay(method: str, path: str, sess: dict[str, Any], params: dict[str, Any] | None = None,
+                    body: Any = None) -> JSONResponse:
+        q = {k: v for k, v in (params or {}).items() if v not in (None, "")}
+        q["user"] = person(sess)
+        r = await client.request(method, f"{s.council_url}{path}", params=q, json=body,
+                                 headers=council_headers, timeout=20)
+        try:
+            data = r.json()
+        except ValueError:
+            data = {"detail": "the council service did not answer"}
+        if r.status_code >= 500:
+            return JSONResponse({"detail": "the council service had a problem"}, status_code=502)
+        return JSONResponse(data, status_code=r.status_code)
+
+    async def body_of(request: Request) -> dict[str, Any]:
         try:
             body = await request.json()
         except ValueError:
             raise HTTPException(400, "body is not JSON")
+        if not isinstance(body, dict):
+            raise HTTPException(400, "body must be a JSON object")
+        return body
+
+    def an_id(value: str) -> str:
+        try:
+            return str(uuid.UUID(value))
+        except ValueError:
+            raise HTTPException(404, "not found")
+
+    @app.get("/api/library")
+    async def library(request: Request):
+        return await relay("GET", "/v1/library", need_session(request))
+
+    @app.get("/api/runs")
+    async def runs(request: Request, limit: int = 30, offset: int = 0, folder: str = "all",
+                   tag: str | None = None, q: str | None = None):
+        return await relay("GET", "/v1/runs", need_session(request),
+                           {"limit": max(1, min(limit, 100)), "offset": max(0, offset), "folder": folder[:40],
+                            "tag": (tag or "")[:40], "q": (q or "")[:200]})
+
+    @app.patch("/api/runs")
+    async def change_runs(request: Request):
+        sess = need_session(request)
+        same_site(request)
+        return await relay("PATCH", "/v1/runs", sess, body=await body_of(request))
+
+    @app.get("/api/runs/{run_id}")
+    async def one_run(request: Request, run_id: str):
+        sess = need_session(request)
+        r = await relay("GET", f"/v1/runs/{an_id(run_id)}", sess)
+        if r.status_code != 200:
+            raise HTTPException(404 if r.status_code == 404 else 502, "no such record")
+        return r
+
+    @app.post("/api/folders")
+    async def new_folder(request: Request):
+        sess = need_session(request)
+        same_site(request)
+        return await relay("POST", "/v1/folders", sess, body=await body_of(request))
+
+    @app.patch("/api/folders/{folder_id}")
+    async def change_folder(request: Request, folder_id: str):
+        sess = need_session(request)
+        same_site(request)
+        return await relay("PATCH", f"/v1/folders/{an_id(folder_id)}", sess, body=await body_of(request))
+
+    @app.get("/api/folders/{folder_id}/rules")
+    async def folder_rules(request: Request, folder_id: str):
+        sess = need_session(request)
+        return await relay("GET", f"/v1/folders/{'unfiled' if folder_id == 'unfiled' else an_id(folder_id)}/rules", sess)
+
+    @app.get("/api/drafts")
+    async def drafts(request: Request, folder: str | None = None):
+        return await relay("GET", "/v1/drafts", need_session(request), {"folder": an_id(folder) if folder else None})
+
+    @app.post("/api/drafts")
+    async def save_draft(request: Request):
+        sess = need_session(request)
+        same_site(request)
+        return await relay("POST", "/v1/drafts", sess, body=await body_of(request))
+
+    @app.delete("/api/drafts/{draft_id}")
+    async def delete_draft(request: Request, draft_id: str):
+        sess = need_session(request)
+        same_site(request)
+        return await relay("DELETE", f"/v1/drafts/{an_id(draft_id)}", sess)
+
+    @app.post("/api/runs")
+    async def convene(request: Request):
+        sess = need_session(request)
+        same_site(request)
+        body = await body_of(request)
         brief = (body.get("brief") or "").strip()
         if not brief:
             raise HTTPException(400, "write a brief first")
         messages: list[dict[str, str]] = []
+        user = person(sess)
+        folder = body.get("folder_id") if isinstance(body.get("folder_id"), str) and body.get("folder_id") else None
         follow = body.get("followUpOf")
         if isinstance(follow, str) and follow:
-            prev = await client.get(f"{s.council_url}/v1/runs/{follow}", headers=council_headers, timeout=20)
+            prev = await client.get(f"{s.council_url}/v1/runs/{an_id(follow)}", params={"user": user},
+                                    headers=council_headers, timeout=20)
             if prev.status_code == 200:
                 rec = prev.json()
+                folder = rec.get("folder_id")  # a follow-up stays in its record's folder, under its rules
                 messages = [m for m in rec.get("brief", []) if m.get("role") in ("user", "assistant")]
                 if (rec.get("clerk") or {}).get("ok"):
                     messages.append({"role": "assistant", "content": rec["clerk"]["text"]})
         messages.append({"role": "user", "content": brief})
-        user = f"web:{sess['username']}"
+        tags = body.get("tags") if isinstance(body.get("tags"), list) else []
 
-        async def relay() -> AsyncIterator[bytes]:
+        async def stream_run() -> AsyncIterator[bytes]:
             async with client.stream("POST", f"{s.council_url}/v1/runs", headers=council_headers,
-                                     json={"messages": messages, "user": user}, timeout=None) as r:
+                                     json={"messages": messages, "user": user, "folder_id": folder,
+                                           "tags": tags[:12]}, timeout=None) as r:
                 if r.status_code != 200:
                     detail = (await r.aread()).decode(errors="replace")[:300]
                     try:
@@ -342,7 +438,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
                     yield chunk
 
         log.info("council convened by %s", sess["username"])
-        return StreamingResponse(relay(), media_type="text/event-stream",
+        return StreamingResponse(stream_run(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")

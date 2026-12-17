@@ -8,41 +8,66 @@
 <link rel="preload" href="__THEME__/fonts/GeistMono-Variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="__THEME__/polyclave.css">
 <link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/ui.css">
 <title>Decision record · Polyclave</title>
 <script src="/static/app.js" defer></script>
+<script src="/static/library.js" defer></script>
 <script src="/static/record.js" defer></script>
 </head>
-<body class="light">
-<header class="top">
-  <div class="bar">
-    <a class="brand" href="/"><img src="__THEME__/logo.svg" alt="">Polyclave</a>
-    <nav class="nav" aria-label="Main">
-      <a href="/" data-nav="records">Records</a>
-      <a href="/#brief" data-nav="new">New brief</a>
-      <div class="who">
-        <button type="button" id="who" aria-haspopup="true" aria-expanded="false" aria-label="Account">·</button>
-        <div class="menu" id="who-menu" hidden><div id="who-name"></div><a href="/logout">Sign out</a></div>
-      </div>
-    </nav>
-  </div>
+<body class="pc2">
+<header class="tb">
+  <a class="brand" href="/"><img src="__THEME__/logo.svg" alt="">Polyclave</a>
+  <form class="gsearch" action="/folders/all" method="get" role="search">
+    <span class="ic" aria-hidden="true"></span>
+    <input type="search" name="q" id="gsearch" placeholder="Search records, folders and tags" aria-label="Search records, folders and tags">
+    <kbd>/</kbd>
+  </form>
+  <nav class="tnav" aria-label="Main">
+    <a href="/" data-nav="folders">Folders</a>
+    <a href="/new" data-nav="new" id="nav-new">New brief <kbd>N</kbd></a>
+    <div class="who">
+      <button type="button" id="who" aria-haspopup="true" aria-expanded="false" aria-label="Account">·</button>
+      <div class="menu" id="who-menu" hidden><div id="who-name"></div><a href="/logout">Sign out</a></div>
+    </div>
+  </nav>
 </header>
-<main class="wrap">
-  <div class="doc">
-    <article id="doc" aria-live="polite">
-      <div><div class="eyebrow" id="eyebrow">DECISION RECORD</div><h1 id="verdict">Loading…</h1><p class="brief" id="brief"></p></div>
-      <section id="steps-sec" hidden><h2>What to do, in order</h2><ol class="steps" id="steps"></ol></section>
-      <section id="map-sec" hidden>
-        <div class="spread wrap-row"><h2>Who backs which claim</h2><div class="legend"><span class="m-agree">● agrees</span><span class="m-disagree">○ disagrees</span><span class="m-silent">– silent</span></div></div>
-        <div class="map"><table id="map"></table></div>
+<main class="x-wrap">
+  <div class="backrow">
+    <button type="button" class="backbtn" id="back" aria-label="Back"></button>
+    <nav class="crumbs" aria-label="Breadcrumb" id="crumbs"></nav>
+    <span class="hint" id="navhint" hidden><kbd>←</kbd><kbd>→</kbd> previous, next record</span>
+  </div>
+  <div class="rec2">
+    <article aria-live="polite">
+      <div>
+        <div class="metaline"><a class="fchip" id="fchip" href="/folders/unfiled"><span class="swatch" id="fswatch"></span><span id="fname">Unfiled</span></a><span class="when" id="when"></span></div>
+        <h1 id="verdict">Loading…</h1>
+        <p class="brief2" id="brief"></p>
+      </div>
+      <section id="lean-sec" hidden aria-label="How the seats lean">
+        <div class="seatblocks" id="blocks"></div>
+        <p class="legend2" id="legend"></p>
       </section>
-      <section id="summary-sec"><h2>The clerk's summary</h2><div class="md summary-md" id="summary"></div></section>
-      <section><h2>Every seat's answer</h2><div class="seats-list" id="seats"></div></section>
+      <div class="tiles" id="tiles"></div>
+      <section id="steps-sec" hidden><h2>What to do, in order</h2><ol class="steps2" id="steps"></ol></section>
+      <section id="map-sec" hidden><h2>Who backs which claim</h2><div class="map2"><table id="map"></table></div></section>
+      <section><h2>The clerk's summary</h2><div class="summary2 md" id="summary"></div></section>
+      <section><h2>Every seat's answer</h2><div class="answers" id="answers"></div></section>
     </article>
     <aside>
-      <div class="row"><a class="btn" id="follow" href="/">Ask a follow-up</a><button class="btn" type="button" id="print">Print or save as PDF</button></div>
-      <div class="card"><h2>This run</h2><dl id="facts"></dl></div>
-      <div class="card"><h2 class="tight">Where the brief went</h2><p class="note light-note">What each provider keeps of it</p><div class="keeps" id="keeps"></div></div>
-      <div class="dark-card" id="questions" hidden><div class="eyebrow">OPEN QUESTIONS</div><div id="questions-list"></div></div>
+      <div class="card2 acts2">
+        <a class="primary2" id="follow" href="/new">Ask a follow-up <kbd>F</kbd></a>
+        <div class="row3">
+          <button type="button" id="move" hidden>Move or tag</button>
+          <button type="button" id="archive" hidden>Archive</button>
+          <button type="button" id="print">Print</button>
+        </div>
+      </div>
+      <a class="fcard" id="fcard" href="/folders/unfiled"><span class="h"><span id="fcard-name">Unfiled</span><span aria-hidden="true">↗</span></span><p id="fcard-rules"></p></a>
+      <div class="card2"><h2>Tags</h2><div class="tagrow" id="tags"></div></div>
+      <div class="card2"><h2>Where the brief went</h2><p class="note light-note">What each provider keeps of it</p><div class="keeps2" id="keeps"></div></div>
+      <div class="qcard" id="questions" hidden><span class="label">Open questions</span><div id="questions-list"></div></div>
+      <div class="card2"><dl class="facts2" id="facts"></dl></div>
     </aside>
   </div>
 </main>

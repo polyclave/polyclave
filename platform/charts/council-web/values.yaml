@@ -7,7 +7,7 @@ domain: polyclave.com
 host: council                    # the front end is at council.<domain>
 
 # Built from apps/council-web by .github/workflows/council-web-image.yml; the tag is apps/council-web/VERSION.
-image: ghcr.io/polyclave/council-web:0.1.2
+image: ghcr.io/polyclave/council-web:0.2.1
 
 # Who may sign in (Keycloak realm role) and for how long a sign-in lasts.
 requiredRole: workspace-user

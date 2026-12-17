@@ -82,6 +82,97 @@ PC.api = async (path, opts = {}) => {
 
 PC.keepsClass = (k) => (k === 'nothing' ? 'ok' : k === 'unconfirmed' ? 'warn' : 'bad');
 
+// Folder colors: the service keeps a name, the page draws it (Phase 7.0 look).
+PC.colors = {
+  cobalt: ['#2F5BEA', '#fff'], graphite: ['#151925', '#fff'], violet: ['#6E56CF', '#fff'], teal: ['#0E6F78', '#fff'],
+  forest: ['#17663F', '#fff'], rose: ['#C23B52', '#fff'], amber: ['#9A6412', '#fff'], sand: ['#B9A98A', '#1b1a16'],
+  unfiled: ['#ffffff', '#10131c'], archive: ['#d9dde6', '#3b4254'], all: ['#10131c', '#fff'],
+};
+// Paint an element in a folder's color: sets --fc (fill) and --fi (ink), no inline style attribute.
+PC.paint = (el, name) => {
+  const [fc, fi] = PC.colors[name] || PC.colors.cobalt;
+  el.style.setProperty('--fc', fc);
+  el.style.setProperty('--fi', fi);
+  return el;
+};
+
+// Back: to the page the person came from on this site, else to the given parent page.
+PC.back = (fallback) => {
+  let same = false;
+  try { same = document.referrer && new URL(document.referrer).origin === location.origin; } catch (e) { /* no referrer */ }
+  if (same && history.length > 1) history.back();
+  else location.href = fallback;
+};
+
+// The seat ring: one dot per seat around a circle; seats not allowed are drawn as dashed rings.
+PC.ring = (seats, allowed, size = 24, center = null) => {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  const big = size > 60;
+  svg.setAttribute('width', size); svg.setAttribute('height', size);
+  svg.setAttribute('viewBox', '0 0 100 100');
+  svg.setAttribute('role', 'img');
+  const on = seats.filter((s) => allowed.has(s.role));
+  svg.setAttribute('aria-label', `${on.length} of ${seats.length} seats` + (on.length < seats.length ? '; not: ' + seats.filter((s) => !allowed.has(s.role)).map((s) => s.role).join(', ') : ''));
+  const r = big ? 36 : 38;
+  seats.forEach((s, k) => {
+    const a = (-90 + (k * 360) / seats.length) * Math.PI / 180;
+    const x = 50 + r * Math.cos(a), y = 50 + r * Math.sin(a);
+    if (big && allowed.has(s.role)) {
+      const l = document.createElementNS(NS, 'line');
+      for (const [k2, v] of [['x1', 50], ['y1', 50], ['x2', x], ['y2', y], ['stroke', s.color || '#8B9BB4'], ['stroke-opacity', '.35'], ['stroke-width', '0.8']]) l.setAttribute(k2, v);
+      svg.append(l);
+    }
+    const c = document.createElementNS(NS, 'circle');
+    const tip = document.createElementNS(NS, 'title');
+    tip.textContent = `${s.role} · ${s.model || ''}${allowed.has(s.role) ? '' : ' · not allowed here'}`;
+    c.append(tip);
+    c.setAttribute('cx', x.toFixed(1)); c.setAttribute('cy', y.toFixed(1)); c.setAttribute('r', big ? 7 : 10);
+    if (allowed.has(s.role)) c.setAttribute('fill', s.color || '#8B9BB4');
+    else { c.setAttribute('fill', 'none'); c.setAttribute('stroke', 'currentColor'); c.setAttribute('stroke-opacity', '.45'); c.setAttribute('stroke-width', '1.4'); c.setAttribute('stroke-dasharray', '3 3'); }
+    svg.append(c);
+  });
+  if (center) {
+    const c = document.createElementNS(NS, 'circle');
+    c.setAttribute('cx', 50); c.setAttribute('cy', 50); c.setAttribute('r', 18); c.setAttribute('fill', '#178A4A');
+    const t = document.createElementNS(NS, 'text');
+    for (const [k2, v] of [['x', 50], ['y', 52], ['text-anchor', 'middle'], ['dominant-baseline', 'middle'], ['fill', '#fff'], ['font-size', 9.5], ['font-weight', 600]]) t.setAttribute(k2, v);
+    t.textContent = center;
+    svg.append(c, t);
+  }
+  return svg;
+};
+
+// A month heading for a date: "December 2026".
+PC.month = (iso) => new Date(iso).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+PC.dayBlock = (iso) => {
+  const d = new Date(iso);
+  return PC.el('span', { class: 'dayblock', 'aria-hidden': 'true' }, d.toLocaleDateString('en-US', { weekday: 'short' }),
+    PC.el('b', { text: String(d.getDate()) }));
+};
+
+// Keyboard: / search, N new brief, G go to a folder, F follow-up, Esc back or clear, arrows next record.
+// Never while typing in a field, and never with Ctrl, Alt or Cmd held.
+PC.keys = {};
+document.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target;
+  const typing = t && (t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName)
+    || (t.tagName === 'INPUT' && !/^(checkbox|radio|button|submit)$/.test(t.type)));
+  if (typing) {
+    if (e.key === 'Escape') t.blur();
+    return;
+  }
+  if (document.querySelector('dialog[open]')) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const run = PC.keys[k] || ({
+    '/': () => { const s = document.querySelector('[data-search]') || document.getElementById('gsearch'); if (s) s.focus(); },
+    n: () => { location.href = PC.newHref || '/new'; },
+    g: () => { if (PC.lib && PC.lib.jump) PC.lib.jump(); },
+  })[k];
+  if (run) { e.preventDefault(); run(e); }
+});
+
 // Header: the person's initials and a menu with sign-out; highlight the current page.
 document.addEventListener('DOMContentLoaded', async () => {
   const btn = document.getElementById('who');
@@ -95,11 +186,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.addEventListener('click', (e) => { if (!e.target.closest('.who')) { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); } });
     try {
       const me = await PC.api('/api/me');
+      PC.me = me;
       const name = me.name || me.username;
       btn.textContent = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '·';
       document.getElementById('who-name').textContent = name;
+      document.dispatchEvent(new CustomEvent('pc:me', { detail: me }));
     } catch (e) { /* redirected to sign-in */ }
   }
-  const here = location.pathname === '/' ? 'records' : '';
-  document.querySelectorAll('[data-nav]').forEach((a) => { if (a.dataset.nav === here) a.setAttribute('aria-current', 'page'); });
+  const p = location.pathname;
+  const here = p === '/' || p.startsWith('/folders') || p.startsWith('/records') ? 'folders' : p === '/new' ? 'new' : '';
+  document.querySelectorAll('[data-nav]').forEach((a) => { if (a.dataset.nav === here || (here === 'folders' && a.dataset.nav === 'records')) a.setAttribute('aria-current', 'page'); });
 });

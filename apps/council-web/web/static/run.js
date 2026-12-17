@@ -148,7 +148,7 @@ document.addEventListener('DOMContentLoaded', () => {
       r = await fetch('/api/runs', {
         method: 'POST', credentials: 'same-origin', signal: ctrl.signal,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ brief: saved.brief, followUpOf: saved.followUpOf || null }),
+        body: JSON.stringify({ brief: saved.brief, followUpOf: saved.followUpOf || null, folder_id: saved.folder_id || null, tags: saved.tags || [] }),
       });
     } catch (e) { if (!ctrl.signal.aborted) fail('Could not reach the council: ' + e.message); return; }
     if (r.status === 401) { location.href = '/login?next=/'; return; }
@@ -174,7 +174,7 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           if (!data.length) continue;
           const val = JSON.parse(data.join('\n'));
-          if (ev === 'start') layout(val.seats);
+          if (ev === 'start') { layout(val.seats); if (val.rules && val.rules.folder_id) $('council-where').textContent = val.rules.path; }
           else if (ev === 'seat') onSeat(val);
           else if (ev === 'clerk') onClerk(val);
           else if (ev === 'structure') onStructure(val);

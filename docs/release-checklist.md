@@ -28,4 +28,5 @@ Done in a new folder (or a new machine), with nothing from the working copy:
 - [ ] Phase write-up in `docs/phases/`: what was built and why, diagrams, resources, decisions, problems met and how they were fixed, exit-test evidence, monthly cost.
 - [ ] Run logs kept: `~/.polyclave/logs/` holds the output of every script run; paste the exit-test log into the pull request.
 - [ ] The lint checks are green.
+- [ ] `CHANGELOG.md` has the release's entry (Added, Changed, links to the write-up and ADRs).
 - [ ] Merged, `main` pulled, and the release tagged (`v0.2.x`) with notes copied from the pull request.
