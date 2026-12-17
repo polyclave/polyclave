@@ -11,5 +11,6 @@ One write-up per phase of the v0.2 platform, added when the phase passes its exi
 | 5 | v0.2.5 | [Workspace and council](phase-5-workspace-council.md) |
 | 6.1 | v0.2.6 | [Council front end](phase-6-1-council-front-end.md) |
 | 6.2 | v0.2.7 | [One sign-in and one look](phase-6-2-one-sign-in.md) |
+| 6.3 | v0.2.8 | [Every address behaves well](phase-6-3-fine-tuning.md) |
 
 How to deploy each phase yourself: [`docs/deploy-do.md`](../deploy-do.md).
