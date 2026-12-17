@@ -39,7 +39,7 @@ done
 code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X POST -H 'Content-Type: application/json' -d '{"brief_chars":10}' "$URL/api/estimate" || true)"
 [ "$code" = "401" ] && ok "/api/estimate refused without a session (401)" || fail "/api/estimate answered $code without a session"
 
-say "The catalog, asked from the front end's pod"
+say "The catalog, asked from the front end's pod (up to 2 minutes)"
 # what the models chart says, to compare with what the catalog read from the gateway
 EXPECT="$(python3 -c '
 import json, sys, yaml
@@ -51,7 +51,7 @@ print(json.dumps({"models": {m["name"]: [m["maker"], m["usdPerMillion"]["input"]
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 cat > "$TMP/test.py" <<'PY'
-import json, os, sys, urllib.error, urllib.request
+import json, os, sys, time, urllib.error, urllib.request
 EXPECT = json.loads(sys.argv[1])
 SVC = {"council": (os.environ["COUNCIL_URL"], os.environ["COUNCIL_API_KEY"]),
        "catalog": (os.environ["CATALOG_URL"], os.environ["CATALOG_API_KEY"])}
@@ -83,11 +83,18 @@ try:
             bad.append(name)
     res["models"] = not bad
     res["modelsBad"] = bad
-    res["typical"] = sum(1 for m in ms.values() if m["typical"]["answers"] > 0)
+    # the council reports its earlier runs when it starts, then every 5 minutes: wait up to 2 minutes
+    for _ in range(12):
+        ms = {m["name"]: m for m in call("catalog", "GET", "/v1/models")[1]["models"]}
+        res["typical"] = sum(1 for m in ms.values() if m["typical"]["answers"] > 0)
+        if res["typical"]:
+            break
+        time.sleep(10)
     st, b = call("catalog", "GET", "/v1/budget")
     res["budget"] = st == 200 and b["limit_usd"] == EXPECT["budget"] and 0 <= b["left_usd"] <= b["limit_usd"]
     res["spent"] = b["spent_usd"] if b else None
     st, e = call("council", "POST", "/v1/estimate", {"brief_chars": 2000})
+    res["estimateStatus"] = st
     res["estimate"] = st == 200 and 0 < e["about_usd"] <= e["max_usd"] and e["seconds"] > 0 and len(e["seats"]) >= 1
     res["fits"] = bool(e and e["fits"])
     res["about"], res["max"], res["seconds"] = (e["about_usd"], e["max_usd"], e["seconds"]) if e else (None, None, None)
@@ -115,9 +122,11 @@ check(r.get("refresh") is True, f"the catalog read {r.get('refreshCount')} model
 check(r.get("models") is True, "makers, prices and data terms match platform/charts/models/values.yaml"
       + (f" (not: {', '.join(r.get('modelsBad') or [])})" if r.get("modelsBad") else ""))
 check(r.get("budget") is True, f"the budget is the council's limit; spent this month ${r.get('spent')}")
-check((r.get("typical") or 0) >= 1, f"typical answers known for {r.get('typical')} model(s), from the council's reports")
+check((r.get("typical") or 0) >= 1, f"typical answers known for {r.get('typical')} model(s), from the council's reports"
+      + ("" if r.get("typical") else " (none after 2 minutes: does the council's pod hold CATALOG_API_KEY?)"))
 check(r.get("estimate") is True, f"an estimate for a 2,000-character brief: about ${r.get('about')}, "
-      f"at most ${r.get('max')}, about {r.get('seconds')} s")
+      f"at most ${r.get('max')}, about {r.get('seconds')} s"
+      + ("" if r.get("estimate") else f" (the council answered HTTP {r.get('estimateStatus')})"))
 check(r.get("fits") is True, "it fits what is left of the month's budget")
 sys.exit(1 if bad else 0)
 PY
