@@ -55,7 +55,63 @@ flowchart TB
 Deployed from branch `feat/phase-7-0-folders`:
 
 ```text
-<!-- EVIDENCE:89 -->
+==> Components
+    ok    council: Synced/Healthy
+    ok    council-web: Synced/Healthy
+    ok    council service image 0.3.1
+    ok    front end image 0.2.1
+==> Front end: new pages and API need a session
+    ok    /new sends a signed-out visitor to sign in
+    ok    /folders/new/settings sends a signed-out visitor to sign in
+    ok    /api/library refused without a session (401)
+    ok    /api/drafts refused without a session (401)
+    ok    changing records refused without a session (401)
+==> Folder rules, enforced by the council service (about 30 seconds)
+    convening a one-seat council in a test folder ... 00:00
+    convening a one-seat council in a test folder ... 00:01
+    convening a one-seat council in a test folder ... 00:02
+    convening a one-seat council in a test folder ... 00:03
+    convening a one-seat council in a test folder ... 00:04
+    convening a one-seat council in a test folder ... 00:05
+    convening a one-seat council in a test folder ... 00:06
+    convening a one-seat council in a test folder ... 00:07
+    convening a one-seat council in a test folder ... 00:08
+    convening a one-seat council in a test folder ... 00:09
+    convening a one-seat council in a test folder ... 00:10
+    convening a one-seat council in a test folder ... 00:11
+    convening a one-seat council in a test folder ... 00:12
+    convening a one-seat council in a test folder ... 00:13
+    convening a one-seat council in a test folder ... 00:14
+    convening a one-seat council in a test folder ... 00:15
+    convening a one-seat council in a test folder ... 00:16
+    convening a one-seat council in a test folder ... 00:17
+    convening a one-seat council in a test folder ... 00:18
+    convening a one-seat council in a test folder ... 00:19
+    convening a one-seat council in a test folder ... 00:20
+    convening a one-seat council in a test folder ... 00:21
+    convening a one-seat council in a test folder ... 00:22
+    convening a one-seat council in a test folder ... 00:23
+    ok    a sub-folder narrows its parent: one zero-retention seat allowed
+    ok    a private folder is invisible to another member
+    ok    another member cannot convene the council in it
+    ok    the run in that folder convened only the allowed seat
+    ok    the record holds only that seat's answer
+    ok    the record keeps a copy of the rules that applied
+    ok    the record is invisible to another member
+    ok    only the owner moves records out of a confidential folder
+    ok    moving and tagging a record
+    ok    listing by folder and by tag
+    ok    archiving a record (it moves to the archive)
+    ok    restoring it
+    ok    saved briefs belong to their author
+    ok    the test record and folders archived (nothing deleted)
+    ok    the test run cost $0.0174
+  Then, in a browser (only a person can do this):
+    1. https://council.polyclave.com : New folder, make it private, tick Zero-retention seats only.
+    2. New brief here: the brief page shows which seats will read it; convene the council.
+    3. On the records page tick two records, Move or tag, pick a folder, add a tag.
+    4. Archive one record, open Archive, restore it.
+Phase 7.0 folders exit test: PASS
 ```
 
 The walk-through: a private folder with zero-retention seats only, a brief convened in it reaching only those seats, two records moved and tagged at once, one archived and restored. Test 86 passed again.

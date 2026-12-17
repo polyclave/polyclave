@@ -74,6 +74,7 @@ polyclave/
 ├── infra/              # OpenTofu (cloud) and Ansible (nodes)
 ├── scripts/            # run scripts, one folder per cloud
 ├── adr/                # architecture decision records
+├── CHANGELOG.md        # every release, newest first
 └── docs/
 ```
 
