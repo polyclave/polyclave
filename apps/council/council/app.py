@@ -160,7 +160,8 @@ def summarize_row(r: tuple) -> dict[str, Any]:
     return {"id": str(r[0]), "created_at": r[1].isoformat(), "status": r[2], "seats": r[3],
             "seats_answered": r[4], "cost_usd": float(r[5]), "duration_ms": r[6], "user": r[7],
             "verdict": (st or {}).get("verdict"), "brief": brief[:200],
-            "leans": [x.get("lean") for x in (st or {}).get("seats", [])]}
+            "leans": [x.get("lean") for x in (st or {}).get("seats", [])],
+            "lean_roles": [x.get("role") for x in (st or {}).get("seats", [])]}
 
 
 # ------------------------------------------------------------------ talking to the gateway

@@ -2,7 +2,7 @@
 
 **Release:** v0.2.9 · **Completed:** Dec 17, 2026 · **Status:** lab-tested · **Author:** Raj Mars Marni
 
-Phase 7.0 gives decision records a place to live. Records and saved briefs go into folders that nest, are private or shared, and carry tags; folders and records can be archived and restored, and nothing is deleted. A folder also carries rules: which seats may read briefs convened in it, or zero-retention seats only. The council service enforces those rules for every brief and follow-up and keeps a copy in each record, which is what lets the council take confidential work (Phase 7.2, the Tensor pack). The screens follow the mockups approved before development: records in folders, folder settings, and moving and tagging several records at once.
+Phase 7.0 gives decision records a place to live, with a new look for the council's pages. Records and saved briefs go into folders that nest, are private or shared, and carry tags; folders and records can be archived and restored, and nothing is deleted. Each folder has a tab and a color of its own, and the home page shows the folders as a stack of real folders. A folder also carries rules: which seats may read briefs convened in it, or zero-retention seats only. The council service enforces those rules for every brief and follow-up and keeps a copy in each record, which is what lets the council take confidential work (Phase 7.2, the Tensor pack). The screens follow the mockups approved before development: records in folders, folder settings, and moving and tagging several records at once.
 
 ## How a folder's rules reach the seats
 
@@ -32,8 +32,8 @@ flowchart TB
 
 | Component | Version | Role |
 | --- | --- | --- |
-| Council service | 0.3.0 (chart `council` 0.3.0) | Tables `council_folders`, `council_drafts`; `council_runs` gains `folder_id`, `tags`, `archived_at`, `rules`; folder, library, bulk-change and draft endpoints; `POST /v1/runs` with a folder convenes only its allowed seats and stores the rules |
-| Council front end | 0.2.0 (chart `council-web` 0.2.0) | Records page with the folder tree, tags and archive, grouped by month; brief page with the folder picker and the seats that will read the brief, tags and saved briefs; folder settings page; the move-and-tag dialog; record page with folder, tags, move and archive |
+| Council service | 0.3.1 (chart `council` 0.3.1) | Tables `council_folders`, `council_drafts`; `council_runs` gains `folder_id`, `tags`, `archived_at`, `rules`; folder, library, bulk-change and draft endpoints; `POST /v1/runs` with a folder convenes only its allowed seats and stores the rules |
+| Council front end | 0.2.1 (chart `council-web` 0.2.1) | The Phase 7.0 look, from mockups approved before development: home with the folders as a stack of real folders in their own colors, a quick brief and this month's totals; folder page with its rules, numbers and record cards grouped by month; record page with the verdict as a headline, how each seat leans, and the numbers in tiles; dark brief page with "Filed in" and a ring of the seats that will read it; phone layouts; back button, breadcrumbs and keys on every page; changes in place, no reloads; folder settings with a color |
 | CI | `council-image` | A PostgreSQL service for the folder tests |
 | About page | chart `hello` 0.5.2 | Release v0.2.9 |
 | Scripts | `89` | The exit test |
@@ -46,6 +46,7 @@ flowchart TB
 | Sub-folders can only narrow | A folder inside a confidential folder can never reach more seats than its parent | [ADR 0021](../../adr/0021-folders.md) |
 | The person comes from the session, never the page | The browser cannot claim to be someone else or choose the seats | [ADR 0021](../../adr/0021-folders.md) |
 | Only the owner changes a folder's settings | One person answers for a folder's rules | [ADR 0021](../../adr/0021-folders.md) |
+| Folders as real folders, in color; a back button and keys everywhere | People should enjoy working in it and never hunt for a way back | |
 | Archive instead of delete | A decision record is evidence; nothing is lost by mistake | [ADR 0021](../../adr/0021-folders.md) |
 | Existing records start in Unfiled | Nothing changes for records made before 7.0 | [ADR 0021](../../adr/0021-folders.md) |
 

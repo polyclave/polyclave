@@ -8,64 +8,71 @@
 <link rel="preload" href="__THEME__/fonts/GeistMono-Variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="__THEME__/polyclave.css">
 <link rel="stylesheet" href="/static/app.css">
-<title>Folder settings · Polyclave</title>
+<link rel="stylesheet" href="/static/ui.css">
+<title>Folder · Polyclave</title>
 <script src="/static/app.js" defer></script>
 <script src="/static/library.js" defer></script>
 <script src="/static/folder.js" defer></script>
 </head>
-<body class="light">
-<header class="top">
-  <div class="bar">
-    <a class="brand" href="/"><img src="__THEME__/logo.svg" alt="">Polyclave</a>
-    <nav class="nav" aria-label="Main">
-      <a href="/" data-nav="records">Records</a>
-      <a href="/new" data-nav="new" id="nav-new">New brief</a>
-      <div class="who">
-        <button type="button" id="who" aria-haspopup="true" aria-expanded="false" aria-label="Account">·</button>
-        <div class="menu" id="who-menu" hidden><div id="who-name"></div><a href="/logout">Sign out</a></div>
-      </div>
-    </nav>
-  </div>
-</header>
-<main class="wrap narrow">
-  <div class="crumb-line" id="crumb"></div>
-  <h1 class="page-title" id="h1">Folder settings</h1>
-  <p class="note light-note" id="readonly" hidden></p>
-  <form id="form" class="settings">
-    <section class="panel">
-      <label class="lf">Name<input type="text" id="name" required maxlength="80" autocomplete="off"></label>
-      <label class="lf">Inside<select id="parent"><option value="">Top level</option></select></label>
-      <fieldset class="lf">
-        <legend>Who can see it</legend>
-        <label class="radio"><input type="radio" name="vis" value="private" checked><span><strong>Private</strong> <span class="quiet">only you</span></span></label>
-        <label class="radio"><input type="radio" name="vis" value="shared"><span><strong>Shared</strong> <span class="quiet">every member of the workspace</span></span></label>
-      </fieldset>
-    </section>
-    <section class="panel">
-      <div class="spread wrap-row">
-        <div class="grow">
-          <h2>Which seats may read briefs from this folder</h2>
-          <p class="quiet">The council service enforces this for every brief convened here and for follow-ups. Folders inside inherit it and can only tighten it.</p>
-        </div>
-        <label class="check"><input type="checkbox" id="zero">Zero-retention seats only</label>
-      </div>
-      <div class="seat-grid" id="seats"></div>
-      <p class="quiet small" id="inherit" hidden></p>
-      <label class="radio"><input type="checkbox" id="confidential"><span><strong>Confidential</strong> <span class="quiet">only you can file records in it or below it, move them out, or change these rules; each record notes the rules that applied</span></span></label>
-    </section>
-    <section class="panel spread wrap-row" id="archive-sec" hidden>
-      <div class="grow">
-        <h2 id="archive-title">Archive this folder</h2>
-        <p class="quiet" id="archive-text">It leaves the folder list with everything inside; records stay in the archive and can be restored. Nothing is deleted.</p>
-      </div>
-      <button type="button" class="btn" id="archive">Archive folder</button>
-    </section>
-    <div class="err" id="error" hidden></div>
-    <div class="form-foot">
-      <a class="btn" id="cancel" href="/">Cancel</a>
-      <button type="submit" class="btn blue" id="submit">Save settings</button>
-    </div>
+<body class="pc2">
+<header class="tb">
+  <a class="brand" href="/"><img src="__THEME__/logo.svg" alt="">Polyclave</a>
+  <form class="gsearch" action="/folders/all" method="get" role="search">
+    <span class="ic" aria-hidden="true"></span>
+    <input type="search" name="q" id="gsearch" placeholder="Search records, folders and tags" aria-label="Search records, folders and tags">
+    <kbd>/</kbd>
   </form>
+  <nav class="tnav" aria-label="Main">
+    <a href="/" data-nav="folders">Folders</a>
+    <a href="/new" data-nav="new" id="nav-new">New brief <kbd>N</kbd></a>
+    <div class="who">
+      <button type="button" id="who" aria-haspopup="true" aria-expanded="false" aria-label="Account">·</button>
+      <div class="menu" id="who-menu" hidden><div id="who-name"></div><a href="/logout">Sign out</a></div>
+    </div>
+  </nav>
+</header>
+<main class="x-wrap">
+  <div class="backrow">
+    <button type="button" class="backbtn" id="back" aria-label="Back"></button>
+    <nav class="crumbs" aria-label="Breadcrumb" id="crumbs"></nav>
+    <span class="hint"><kbd>Esc</kbd> back</span>
+  </div>
+  <section class="fhero" id="hero">
+    <span class="tab" id="tab"></span>
+    <div class="main">
+      <h1 id="title">Loading…</h1>
+      <div class="badges2" id="badges"></div>
+      <div class="seatchips" id="seatchips" aria-label="Seats that read briefs here"></div>
+    </div>
+    <div class="side">
+      <div class="tiles">
+        <div class="tile"><span class="k">Records</span><span class="v" id="t-records">–</span></div>
+        <div class="tile blue"><span class="k">Agreement</span><span class="v" id="t-agree">–</span></div>
+        <div class="tile cream"><span class="k">This month</span><span class="v" id="t-cost">–</span></div>
+      </div>
+      <div class="acts">
+        <a class="btn2" id="settings" href="/" hidden>Settings</a>
+        <a class="btn2 solid" id="brief-here" href="/new">New brief here <kbd>N</kbd></a>
+      </div>
+    </div>
+  </section>
+  <div class="toolbar">
+    <label class="fsearch"><input type="search" id="search" data-search placeholder="Search this folder" aria-label="Search this folder"><kbd>/</kbd></label>
+    <span id="tagchips" class="row"></span>
+    <span class="sort">Newest first</span>
+  </div>
+  <div id="archived-folders" class="archived-folders"></div>
+  <div id="groups" aria-live="polite"><div class="empty2">Loading records…</div></div>
+  <button type="button" class="more2" id="more" hidden>Show more</button>
+  <div class="below" id="below"></div>
+  <div class="selbar2" id="selbar" role="toolbar" hidden>
+    <span id="sel-count"></span>
+    <button type="button" id="sel-move">Move or tag</button>
+    <button type="button" id="sel-archive">Archive</button>
+    <button type="button" id="sel-restore" hidden>Restore</button>
+    <button type="button" class="plain" id="sel-clear">Clear <kbd>Esc</kbd></button>
+  </div>
+  <div class="err" id="error" hidden></div>
 </main>
 </body>
 </html>

@@ -39,7 +39,7 @@ Phase 7.0; the decision is [ADR 0021](../../adr/0021-folders.md). Callers holdin
 
 | Endpoint | What it does |
 | --- | --- |
-| `GET /v1/library` | The folders the person can see, with their rules and counts, the tags, the seats |
+| `GET /v1/library` | The folders the person can see, with their color, rules, counts, this month's runs and cost and latest verdict; the tags; the seats; this month's totals |
 | `POST /v1/folders`, `PATCH /v1/folders/{id}` | Create a folder; change its name, place, visibility, seats, zero-retention, confidential, `archived` |
 | `GET /v1/folders/{id}/rules` | The seats a brief convened there may reach (`unfiled` for Unfiled) |
 | `GET /v1/runs?folder=&tag=&q=&limit=&offset=` | Records: `all`, `unfiled`, `archive` or a folder id (with its sub-folders); by tag; searching brief and verdict |

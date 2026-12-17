@@ -169,7 +169,7 @@ def test_folder_calls_carry_the_signed_in_person_and_changes_need_this_site(monk
     assert client.patch("/api/folders/not-an-id", json={}, headers={"origin": PUBLIC}).status_code == 404
     method, path, _ = seen["council"][-1]
     assert (method, path) == ("POST", "/v1/folders")
-    for page in ("/new", "/folders/11111111-2222-4333-8444-555555555555/settings"):
+    for page in ("/new", "/folders/11111111-2222-4333-8444-555555555555/settings", "/folders/all", "/folders/unfiled"):
         assert client.get(page).status_code == 200
 
 

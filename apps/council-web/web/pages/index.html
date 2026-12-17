@@ -8,63 +8,58 @@
 <link rel="preload" href="__THEME__/fonts/GeistMono-Variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="__THEME__/polyclave.css">
 <link rel="stylesheet" href="/static/app.css">
-<title>Council · Polyclave</title>
+<link rel="stylesheet" href="/static/ui.css">
+<title>Folders · Polyclave</title>
 <script src="/static/app.js" defer></script>
 <script src="/static/library.js" defer></script>
 <script src="/static/home.js" defer></script>
 </head>
-<body class="light">
-<header class="top">
-  <div class="bar">
-    <a class="brand" href="/"><img src="__THEME__/logo.svg" alt="">Polyclave</a>
-    <nav class="nav" aria-label="Main">
-      <a href="/" data-nav="records">Records</a>
-      <a href="/new" data-nav="new" id="nav-new">New brief</a>
-      <div class="who">
-        <button type="button" id="who" aria-haspopup="true" aria-expanded="false" aria-label="Account">·</button>
-        <div class="menu" id="who-menu" hidden><div id="who-name"></div><a href="/logout">Sign out</a></div>
-      </div>
-    </nav>
-  </div>
-</header>
-<div class="shell">
-  <nav class="tree" aria-label="Folders">
-    <div class="tree-head"><span class="label">folders</span><a class="btn small" id="new-folder" href="/folders/new/settings">New folder</a></div>
-    <a class="node" href="/" data-view="all">All records<span class="n" id="n-all"></span></a>
-    <a class="node" href="/?folder=unfiled" data-view="unfiled">Unfiled<span class="n" id="n-unfiled"></span></a>
-    <div class="rule"></div>
-    <div id="folders"></div>
-    <div class="rule" id="tags-rule" hidden></div>
-    <span class="label" id="tags-label" hidden>tags</span>
-    <div class="tags" id="tags"></div>
-    <div class="rule"></div>
-    <a class="node quiet" href="/?folder=archive" data-view="archive">Archive<span class="n" id="n-archive"></span></a>
+<body class="pc2">
+<header class="tb">
+  <a class="brand" href="/"><img src="__THEME__/logo.svg" alt="">Polyclave</a>
+  <form class="gsearch" action="/folders/all" method="get" role="search">
+    <span class="ic" aria-hidden="true"></span>
+    <input type="search" name="q" id="gsearch" placeholder="Search records, folders and tags" aria-label="Search records, folders and tags">
+    <kbd>/</kbd>
+  </form>
+  <nav class="tnav" aria-label="Main">
+    <a href="/" data-nav="folders">Folders</a>
+    <a href="/new" data-nav="new" id="nav-new">New brief <kbd>N</kbd></a>
+    <div class="who">
+      <button type="button" id="who" aria-haspopup="true" aria-expanded="false" aria-label="Account">·</button>
+      <div class="menu" id="who-menu" hidden><div id="who-name"></div><a href="/logout">Sign out</a></div>
+    </div>
   </nav>
-  <main class="pane">
-    <div class="crumb-line" id="crumb"></div>
-    <div class="pane-head">
+</header>
+<main class="x-wrap">
+  <div class="home">
+    <section class="home-left">
+      <span class="date" id="today"></span>
+      <h1 id="hello">Good evening.</h1>
+      <p class="sum" id="sum"></p>
+      <form class="ask" id="ask">
+        <label for="ask-text">Ask the council</label>
+        <textarea id="ask-text" maxlength="20000" required placeholder="A decision, a plan or a question"></textarea>
+        <div class="row">
+          <select id="ask-folder" aria-label="Folder"><option value="">Unfiled</option></select>
+          <span class="seatpill" id="ask-seats"></span>
+          <button class="go" type="submit">Convene <kbd>⌘↵</kbd></button>
+        </div>
+      </form>
+      <div class="recent" id="recent-box" hidden>
+        <h2>Pick up where you left off</h2>
+        <div id="recent"></div>
+      </div>
+    </section>
+    <section class="home-right" aria-label="Your folders">
+      <div class="stack" id="stack"></div>
       <div>
-        <h1 id="title">Decision records</h1>
-        <div class="badges" id="badges"></div>
+        <div class="all-head"><h2>All folders</h2><span>Press G, then type a name</span></div>
+        <div class="minis" id="minis"></div>
       </div>
-      <div class="row">
-        <label class="search">Search<input type="search" id="search" placeholder="this folder" aria-label="Search records"></label>
-        <a class="btn" id="settings" href="/" hidden>Settings</a>
-        <a class="btn blue" id="brief-here" href="/new">New brief here</a>
-      </div>
-    </div>
-    <div class="selbar" id="selbar" hidden>
-      <span id="sel-count"></span>
-      <button type="button" class="btn small" id="sel-move">Move or tag</button>
-      <button type="button" class="btn small" id="sel-archive">Archive</button>
-      <button type="button" class="btn small" id="sel-restore" hidden>Restore</button>
-      <button type="button" class="btn small plain" id="sel-clear">Clear</button>
-    </div>
-    <div id="archived-folders"></div>
-    <div id="groups" aria-live="polite"><div class="empty">Loading records…</div></div>
-    <button type="button" class="btn more" id="more" hidden>Show more</button>
-    <div class="drafts-line" id="drafts" hidden><span id="drafts-text"></span><a href="/new" id="drafts-open">Open drafts</a></div>
-  </main>
-</div>
+    </section>
+  </div>
+  <div class="err" id="error" hidden></div>
+</main>
 </body>
 </html>

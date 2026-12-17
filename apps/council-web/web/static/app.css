@@ -339,3 +339,7 @@ h2.month{margin:28px 0 10px;font:500 13px/1 var(--mono);color:var(--mute)}
   .drafts .rec .meta{grid-column:1}
   #archived-folders .rec .folder-ic{display:none}
 }
+.colors{display:flex;gap:10px;flex-wrap:wrap}
+.colorpick{width:40px;height:40px;border-radius:12px;border:3px solid #fff;background:var(--fc);box-shadow:0 0 0 1px #c9cfdc;cursor:pointer;padding:0}
+.colorpick[aria-pressed="true"]{box-shadow:0 0 0 3px #1f6fdb}
+.colorpick:disabled{cursor:default}

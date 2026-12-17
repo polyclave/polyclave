@@ -8,54 +8,68 @@
 <link rel="preload" href="__THEME__/fonts/GeistMono-Variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="__THEME__/polyclave.css">
 <link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/ui.css">
 <title>New brief · Polyclave</title>
 <script src="/static/app.js" defer></script>
 <script src="/static/library.js" defer></script>
 <script src="/static/new.js" defer></script>
 </head>
-<body class="light">
-<header class="top">
-  <div class="bar">
-    <a class="brand" href="/"><img src="__THEME__/logo.svg" alt="">Polyclave</a>
-    <nav class="nav" aria-label="Main">
-      <a href="/" data-nav="records">Records</a>
-      <a href="/new" data-nav="new" id="nav-new">New brief</a>
-      <div class="who">
-        <button type="button" id="who" aria-haspopup="true" aria-expanded="false" aria-label="Account">·</button>
-        <div class="menu" id="who-menu" hidden><div id="who-name"></div><a href="/logout">Sign out</a></div>
-      </div>
-    </nav>
-  </div>
-  <div class="wrap hero" id="brief">
-    <h1 id="h1">What should the council look at?</h1>
-    <form class="brief-form" id="brief-form">
-      <label class="field">Your brief
-        <textarea id="brief-text" name="brief" rows="5" required maxlength="20000" placeholder="A decision, a plan or a question. Say what you know and what you are unsure of."></textarea>
-      </label>
-      <div class="side">
-        <label class="field" id="folder-field">Folder
-          <select id="folder" name="folder"><option value="">Unfiled</option></select>
-        </label>
-        <div class="field" id="follow-field" hidden>Folder<div class="fixed" id="follow-folder"></div></div>
-        <div class="field">Tags<div id="tags-slot"></div></div>
-        <button class="btn primary" type="submit" id="convene">Convene the council</button>
-        <button class="btn ghost" type="button" id="save">Save as draft</button>
-      </div>
-    </form>
-    <div class="who-reads" aria-live="polite">
-      <div class="note" id="reads-note">These seats will read this brief</div>
-      <div class="seat-chips" id="reads"></div>
+<body class="pc2 night">
+<header class="tb">
+  <a class="brand" href="/"><img src="__THEME__/logo.svg" alt="">Polyclave</a>
+  <form class="gsearch" action="/folders/all" method="get" role="search">
+    <span class="ic" aria-hidden="true"></span>
+    <input type="search" name="q" id="gsearch" placeholder="Search records, folders and tags" aria-label="Search records, folders and tags">
+    <kbd>/</kbd>
+  </form>
+  <nav class="tnav" aria-label="Main">
+    <a href="/" data-nav="folders">Folders</a>
+    <a href="/new" data-nav="new" id="nav-new">New brief <kbd>N</kbd></a>
+    <div class="who">
+      <button type="button" id="who" aria-haspopup="true" aria-expanded="false" aria-label="Account">·</button>
+      <div class="menu" id="who-menu" hidden><div id="who-name"></div><a href="/logout">Sign out</a></div>
     </div>
-    <p class="note" id="follow-note" hidden>Follow-up to an earlier record: the council sees that conversation first, under the rules of the record's folder.</p>
-    <p class="note ok-note" id="saved" hidden></p>
-    <div class="err" id="error" hidden></div>
-  </div>
+  </nav>
 </header>
-<main class="wrap">
-  <section class="drafts" id="drafts" hidden>
-    <h2 class="month">Your saved briefs</h2>
-    <div class="list" id="drafts-list"></div>
-  </section>
+<main class="x-wrap">
+  <div class="backrow">
+    <button type="button" class="backbtn" id="back" aria-label="Back"></button>
+    <nav class="crumbs" aria-label="Breadcrumb" id="crumbs"><a href="/">Folders</a><span>›</span><span class="here">New brief</span></nav>
+  </div>
+  <div class="brief2-wrap">
+    <section>
+      <h1 class="big" id="h1">What should the council look at?</h1>
+      <form class="panel2 bform" id="brief-form">
+        <label for="brief-text">Your brief</label>
+        <textarea id="brief-text" maxlength="20000" required placeholder="A decision, a plan or a question. Say what you know and what you are unsure of."></textarea>
+        <div class="foot">
+          <span class="lbl">Tags</span><span id="tags-slot" class="grow"></span>
+          <span class="btns">
+            <button type="button" class="ghost2" id="save">Save as draft</button>
+            <button type="submit" class="convene" id="convene">Convene the council <kbd>⌘↵</kbd></button>
+          </span>
+        </div>
+      </form>
+      <p class="okline" id="saved" hidden></p>
+      <div class="err" id="error" hidden></div>
+      <div id="drafts" hidden>
+        <h2 class="mo">Your saved briefs</h2>
+        <div class="dgrid" id="drafts-list"></div>
+      </div>
+    </section>
+    <aside>
+      <div class="panel2">
+        <h2>Filed in</h2>
+        <p class="fixed2" id="follow-note" hidden></p>
+        <div class="fpick" id="fpick" role="group" aria-label="Folder"></div>
+      </div>
+      <div class="panel2 reads">
+        <h2>Who will read it</h2>
+        <div id="ring"></div>
+        <p id="reads-note"></p>
+      </div>
+    </aside>
+  </div>
 </main>
 </body>
 </html>

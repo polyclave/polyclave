@@ -145,3 +145,38 @@ PC.lib.move = (lib, ids, here) => new Promise((resolve) => {
 PC.send = (method, path, body) => PC.api(path, {
   method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body),
 });
+
+// G: jump to a folder by typing part of its name.
+PC.lib.jump = async () => {
+  let lib;
+  try { lib = await PC.lib.load(); } catch (e) { return; }
+  const find = PC.el('input', { type: 'text', 'aria-label': 'Folder name', placeholder: 'Type part of a folder name' });
+  const list = PC.el('div', { class: 'picker', role: 'listbox', 'aria-label': 'Folders' });
+  const dlg = PC.el('dialog', { class: 'dlg', 'aria-label': 'Go to a folder' },
+    PC.el('h2', { text: 'Go to a folder' }), PC.el('label', { class: 'findbox' }, 'Find', find), list);
+  const go = (href) => { location.href = href; };
+  const draw = () => {
+    const q = find.value.trim().toLowerCase();
+    const opts = [{ href: '/folders/all', path: 'All records' }, { href: '/folders/unfiled', path: 'Unfiled' }]
+      .concat(lib.folders.filter(lib.live).map((f) => ({ href: '/folders/' + f.id, path: f.rules.path, f })),
+        [{ href: '/folders/archive', path: 'Archive' }])
+      .filter((o) => !q || o.path.toLowerCase().includes(q)).slice(0, 30);
+    list.replaceChildren(...opts.map((o, i) => {
+      const b = PC.el('button', { type: 'button', role: 'option', 'aria-selected': String(i === 0), onclick: () => go(o.href) },
+        PC.el('span', { class: 'jump-name' }, o.f ? PC.paint(PC.el('span', { class: 'swatch' }), o.f.color) : null, o.path));
+      return b;
+    }));
+  };
+  find.addEventListener('input', draw);
+  find.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { const first = list.querySelector('button'); if (first) first.click(); }
+  });
+  dlg.addEventListener('close', () => dlg.remove());
+  draw();
+  document.body.append(dlg);
+  dlg.showModal();
+  find.focus();
+};
+
+// A folder's color name, or the color of a special view.
+PC.lib.colorOf = (lib, id) => (id && lib.byId.has(id) ? lib.byId.get(id).color : ({ unfiled: 'unfiled', archive: 'archive', all: 'all' })[id] || 'unfiled');

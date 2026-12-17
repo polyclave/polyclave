@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="__THEME__/logo.svg" type="image/svg+xml">
+<link rel="preload" href="__THEME__/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="__THEME__/fonts/GeistMono-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="__THEME__/polyclave.css">
+<link rel="stylesheet" href="/static/app.css">
+<title>Folder settings · Polyclave</title>
+<script src="/static/app.js" defer></script>
+<script src="/static/library.js" defer></script>
+<script src="/static/settings.js" defer></script>
+</head>
+<body class="light">
+<header class="top">
+  <div class="bar">
+    <a class="brand" href="/"><img src="__THEME__/logo.svg" alt="">Polyclave</a>
+    <nav class="nav" aria-label="Main">
+      <a href="/" data-nav="records">Records</a>
+      <a href="/new" data-nav="new" id="nav-new">New brief</a>
+      <div class="who">
+        <button type="button" id="who" aria-haspopup="true" aria-expanded="false" aria-label="Account">·</button>
+        <div class="menu" id="who-menu" hidden><div id="who-name"></div><a href="/logout">Sign out</a></div>
+      </div>
+    </nav>
+  </div>
+</header>
+<main class="wrap narrow">
+  <div class="crumb-line" id="crumb"></div>
+  <h1 class="page-title" id="h1">Folder settings</h1>
+  <p class="note light-note" id="readonly" hidden></p>
+  <form id="form" class="settings">
+    <section class="panel">
+      <label class="lf">Name<input type="text" id="name" required maxlength="80" autocomplete="off"></label>
+      <label class="lf">Inside<select id="parent"><option value="">Top level</option></select></label>
+      <fieldset class="lf">
+        <legend>Color</legend>
+        <div class="colors" id="colors"></div>
+      </fieldset>
+      <fieldset class="lf">
+        <legend>Who can see it</legend>
+        <label class="radio"><input type="radio" name="vis" value="private" checked><span><strong>Private</strong> <span class="quiet">only you</span></span></label>
+        <label class="radio"><input type="radio" name="vis" value="shared"><span><strong>Shared</strong> <span class="quiet">every member of the workspace</span></span></label>
+      </fieldset>
+    </section>
+    <section class="panel">
+      <div class="spread wrap-row">
+        <div class="grow">
+          <h2>Which seats may read briefs from this folder</h2>
+          <p class="quiet">The council service enforces this for every brief convened here and for follow-ups. Folders inside inherit it and can only tighten it.</p>
+        </div>
+        <label class="check"><input type="checkbox" id="zero">Zero-retention seats only</label>
+      </div>
+      <div class="seat-grid" id="seats"></div>
+      <p class="quiet small" id="inherit" hidden></p>
+      <label class="radio"><input type="checkbox" id="confidential"><span><strong>Confidential</strong> <span class="quiet">only you can file records in it or below it, move them out, or change these rules; each record notes the rules that applied</span></span></label>
+    </section>
+    <section class="panel spread wrap-row" id="archive-sec" hidden>
+      <div class="grow">
+        <h2 id="archive-title">Archive this folder</h2>
+        <p class="quiet" id="archive-text">It leaves the folder list with everything inside; records stay in the archive and can be restored. Nothing is deleted.</p>
+      </div>
+      <button type="button" class="btn" id="archive">Archive folder</button>
+    </section>
+    <div class="err" id="error" hidden></div>
+    <div class="form-foot">
+      <a class="btn" id="cancel" href="/">Cancel</a>
+      <button type="submit" class="btn blue" id="submit">Save settings</button>
+    </div>
+  </form>
+</main>
+</body>
+</html>

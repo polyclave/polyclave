@@ -262,9 +262,13 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     async def new_page(request: Request):
         return signed_in_page(request, "new.html")
 
-    @app.get("/folders/{folder_id}/settings")
+    @app.get("/folders/{folder_id}")
     async def folder_page(request: Request, folder_id: str):
         return signed_in_page(request, "folder.html")
+
+    @app.get("/folders/{folder_id}/settings")
+    async def settings_page(request: Request, folder_id: str):
+        return signed_in_page(request, "settings.html")
 
     @app.get("/run")
     async def run_page(request: Request):

@@ -67,7 +67,9 @@ def test_settings_and_tags():
     st = folder_settings({"name": "  Market   notes ", "seats": ROLES}, ROLES)
     assert st["name"] == "Market notes" and st["seats"] is None and st["visibility"] == "private"
     assert folder_settings({"name": "x", "seats": ["Red team", "Architecture"]}, ROLES)["seats"] == ["Architecture", "Red team"]
-    for bad in ({"name": ""}, {"name": "x", "seats": []}, {"name": "x", "seats": ["Nobody"]}, {"name": "x", "visibility": "all"}):
+    assert st["color"] == "cobalt" and folder_settings({"name": "x", "color": "teal"}, ROLES)["color"] == "teal"
+    for bad in ({"name": ""}, {"name": "x", "seats": []}, {"name": "x", "seats": ["Nobody"]}, {"name": "x", "visibility": "all"},
+                {"name": "x", "color": "#ff0000"}):
         with pytest.raises(Refused):
             folder_settings(bad, ROLES)
     assert clean_tags([" stable  coin ", "Stable coin", "<b>", "q3"]) == ["stable coin", "b", "q3"]
@@ -119,7 +121,8 @@ def convene(client, user, folder=None, text="Should we file the patent now?"):
 def test_folders_end_to_end(db_client):
     client, calls = db_client
     mars, ana = {"user": "web:mars"}, {"user": "web:ana"}
-    top = client.post("/v1/folders", headers=AUTH, params=mars, json={"name": "Tensor", "visibility": "shared"}).json()["id"]
+    top = client.post("/v1/folders", headers=AUTH, params=mars, json={"name": "Tensor", "visibility": "shared",
+                                                                       "color": "graphite"}).json()["id"]
     zr = client.post("/v1/folders", headers=AUTH, params=mars,
                      json={"name": "Claims", "parent_id": top, "visibility": "shared", "zero_retention": True,
                            "confidential": True}).json()["id"]
@@ -135,6 +138,8 @@ def test_folders_end_to_end(db_client):
     rec = client.get(f"/v1/runs/{rid}", headers=AUTH, params=mars).json()
     assert rec["folder_id"] == zr and rec["tags"] == ["patents"]
     assert rec["rules"]["seats"] == ["Architecture", "Red team"] and rec["rules"]["path"] == "Tensor › Claims"
+    listed = client.get("/v1/runs", headers=AUTH, params={**mars, "folder": zr}).json()["runs"][0]
+    assert {"role": "Architecture", "model": "seat-a", "lean": "agree"} in listed["lean_seats"]
 
     # confidential: only the owner files there; a private folder is invisible to others
     assert convene(client, "web:ana", zr)[0] == 403
@@ -147,6 +152,9 @@ def test_folders_end_to_end(db_client):
     lib = client.get("/v1/library", headers=AUTH, params=mars).json()
     assert {f["name"]: f["total"] for f in lib["folders"]} == {"Tensor": 1, "Claims": 1, "Private notes": 1}
     assert lib["tags"][0] == {"tag": "patents", "count": 3}
+    tensor = next(f for f in lib["folders"] if f["name"] == "Tensor")
+    assert tensor["color"] == "graphite" and tensor["month_runs"] == 1 and tensor["latest"]["id"] == rid
+    assert lib["month"]["runs"] == 3 and lib["month"]["cost"] > 0 and "teal" in lib["colors"]
 
     # lists: by folder (with sub-folders), tag, search
     ids = lambda **p: [r["id"] for r in client.get("/v1/runs", headers=AUTH, params={**mars, **p}).json()["runs"]]

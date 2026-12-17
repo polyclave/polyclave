@@ -27,6 +27,10 @@ MAX_TAGS = 12
 MAX_TAG = 32
 MAX_DRAFT = 60000
 
+# A folder's color, picked by its owner from a set built on the seat colors (Phase 7.0 look).
+# The service keeps the name; the front end draws the color.
+FOLDER_COLORS = ("cobalt", "graphite", "violet", "teal", "forest", "rose", "amber", "sand")
+
 LIBRARY_SCHEMA = """
 CREATE TABLE IF NOT EXISTS council_folders (
   id              uuid PRIMARY KEY,
@@ -42,6 +46,7 @@ CREATE TABLE IF NOT EXISTS council_folders (
   updated_at      timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS council_folders_parent ON council_folders (parent_id);
+ALTER TABLE council_folders ADD COLUMN IF NOT EXISTS color text NOT NULL DEFAULT 'cobalt';
 ALTER TABLE council_runs ADD COLUMN IF NOT EXISTS folder_id uuid REFERENCES council_folders(id);
 ALTER TABLE council_runs ADD COLUMN IF NOT EXISTS tags text[] NOT NULL DEFAULT '{}';
 ALTER TABLE council_runs ADD COLUMN IF NOT EXISTS archived_at timestamptz;
@@ -169,7 +174,8 @@ def merge_tags(current: list[str], add: list[str], remove: list[str]) -> list[st
 
 def folder_settings(body: dict[str, Any], roles: list[str], current: dict[str, Any] | None = None) -> dict[str, Any]:
     """Checked settings from a request; fields left out keep their current values."""
-    cur = current or {"visibility": "private", "seats": None, "zero_retention": False, "confidential": False}
+    cur = current or {"visibility": "private", "seats": None, "zero_retention": False, "confidential": False,
+                      "color": "cobalt"}
     out = dict(cur)
     if "name" in body or current is None:
         out["name"] = clean_name(body.get("name"))
@@ -191,13 +197,20 @@ def folder_settings(body: dict[str, Any], roles: list[str], current: dict[str, A
     for k in ("zero_retention", "confidential"):
         if k in body:
             out[k] = bool(body[k])
+    if "color" in body:
+        if body["color"] not in FOLDER_COLORS:
+            raise Refused(400, "color is one of: " + ", ".join(FOLDER_COLORS))
+        out["color"] = body["color"]
+    out.setdefault("color", "cobalt")
     return out
 
 
 def describe_folders(folders: dict[str, dict[str, Any]], counts: dict[str, int], user: str | None,
-                     seats: list[dict[str, Any]]) -> list[dict[str, Any]]:
+                     seats: list[dict[str, Any]], stats: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """The folders this person can see, each with its path, rules and record counts
-    (its own and with everything below it)."""
+    (its own and with everything below it), and, with stats, this month's runs and cost and the
+    latest verdict, all counted with everything below it."""
+    stats = stats or {}
     visible = {}
     for fid in folders:
         ch = chain(folders, fid)
@@ -208,11 +221,25 @@ def describe_folders(folders: dict[str, dict[str, Any]], counts: dict[str, int],
         for anc in ch[:-1]:
             if anc["id"] in total:
                 total[anc["id"]] += counts.get(fid, 0)
+    month = {fid: {"runs": 0, "cost": 0.0, "latest": None} for fid in visible}
+    for fid, ch in visible.items():
+        st = stats.get(fid)
+        if not st or is_archived(ch):
+            continue
+        for anc in ch:
+            if anc["id"] in month:
+                m = month[anc["id"]]
+                m["runs"] += st["runs"]
+                m["cost"] += st["cost"]
+                if st.get("latest") and (m["latest"] is None or st["latest"]["at"] > m["latest"]["at"]):
+                    m["latest"] = st["latest"]
     out = []
     for fid, ch in visible.items():
         f = ch[-1]
         out.append({
             "id": fid, "parent_id": f.get("parent_id"), "name": f["name"], "owner": f["owner"],
+            "color": f.get("color") or "cobalt", "month_runs": month[fid]["runs"],
+            "month_cost": round(month[fid]["cost"], 6), "latest": month[fid]["latest"],
             "mine": f["owner"] == user, "visibility": f["visibility"], "seats": f.get("seats"),
             "zero_retention": f.get("zero_retention", False), "confidential": f.get("confidential", False),
             "archived": bool(f.get("archived_at")), "archived_above": is_archived(ch[:-1]),
@@ -239,13 +266,13 @@ class Library:
     async def folders(self) -> dict[str, dict[str, Any]]:
         async with await self._conn() as conn:
             cur = await conn.execute(
-                "SELECT id, parent_id, name, owner, visibility, seats, zero_retention, confidential, archived_at"
+                "SELECT id, parent_id, name, owner, visibility, seats, zero_retention, confidential, archived_at, color"
                 " FROM council_folders")
             rows = await cur.fetchall()
         return {str(r[0]): {"id": str(r[0]), "parent_id": str(r[1]) if r[1] else None, "name": r[2], "owner": r[3],
                             "visibility": r[4], "seats": list(r[5]) if r[5] is not None else None,
                             "zero_retention": r[6], "confidential": r[7],
-                            "archived_at": r[8].isoformat() if r[8] else None} for r in rows}
+                            "archived_at": r[8].isoformat() if r[8] else None, "color": r[9]} for r in rows}
 
     async def counts(self) -> tuple[dict[str, int], int, dict[str, int]]:
         """Live records per folder, live Unfiled records, and live records per tag (per folder)."""
@@ -264,10 +291,28 @@ class Library:
                 (visible,))
             return [{"tag": r[0], "count": r[1]} for r in await cur.fetchall()]
 
+    async def stats(self) -> dict[str, dict[str, Any]]:
+        """Per folder ("" for Unfiled): live runs and cost this month, and the latest verdict."""
+        async with await self._conn() as conn:
+            cur = await conn.execute(
+                "SELECT folder_id, count(*), coalesce(sum(cost_usd), 0) FROM council_runs"
+                " WHERE archived_at IS NULL AND created_at >= date_trunc('month', now()) GROUP BY folder_id")
+            out = {str(r[0]) if r[0] else "": {"runs": r[1], "cost": float(r[2]), "latest": None}
+                   for r in await cur.fetchall()}
+            cur = await conn.execute(
+                "SELECT DISTINCT ON (folder_id) folder_id, id, created_at, clerk->'structure'->>'verdict'"
+                " FROM council_runs WHERE archived_at IS NULL ORDER BY folder_id, created_at DESC")
+            for r in await cur.fetchall():
+                k = str(r[0]) if r[0] else ""
+                out.setdefault(k, {"runs": 0, "cost": 0.0, "latest": None})["latest"] = {
+                    "id": str(r[1]), "at": r[2].isoformat(), "verdict": r[3]}
+        return out
+
     async def overview(self, user: str | None, seats: list[dict[str, Any]]) -> dict[str, Any]:
         folders = await self.folders()
         per, unfiled, _ = await self.counts()
-        listed = describe_folders(folders, per, user, seats)
+        stats = await self.stats()
+        listed = describe_folders(folders, per, user, seats, stats)
         live = [f["id"] for f in listed if not f["archived"] and not f["archived_above"]]
         async with await self._conn() as conn:
             cur = await conn.execute(
@@ -281,6 +326,11 @@ class Library:
             "all": unfiled + sum(per.get(fid, 0) for fid in live),
             "archived": archived + sum(1 for f in listed if f["archived"] and not f["archived_above"]),
             "tags": await self.tags(live),
+            "month": {"runs": stats.get("", {}).get("runs", 0) + sum(f["month_runs"] for f in listed if f["depth"] == 0),
+                      "cost": round(stats.get("", {}).get("cost", 0.0)
+                                    + sum(f["month_cost"] for f in listed if f["depth"] == 0), 6)},
+            "unfiled_latest": stats.get("", {}).get("latest"),
+            "colors": list(FOLDER_COLORS),
             "seats": [{"role": s["role"], "model": s["model"], "color": s.get("color"), "keeps": s.get("keeps")}
                       for s in seats],
         }
@@ -302,9 +352,10 @@ class Library:
         fid = str(uuid.uuid4())
         async with await self._conn() as conn:
             await conn.execute(
-                "INSERT INTO council_folders (id, parent_id, name, owner, visibility, seats, zero_retention, confidential)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                (fid, parent, st["name"], user, st["visibility"], st["seats"], st["zero_retention"], st["confidential"]))
+                "INSERT INTO council_folders (id, parent_id, name, owner, visibility, seats, zero_retention, confidential,"
+                " color) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (fid, parent, st["name"], user, st["visibility"], st["seats"], st["zero_retention"], st["confidential"],
+                 st["color"]))
             await conn.commit()
         return {"id": fid}
 
@@ -340,10 +391,10 @@ class Library:
         async with await self._conn() as conn:
             await conn.execute(
                 "UPDATE council_folders SET name=%s, parent_id=%s, visibility=%s, seats=%s, zero_retention=%s,"
-                " confidential=%s, archived_at = CASE WHEN %s THEN coalesce(archived_at, now()) ELSE NULL END,"
+                " confidential=%s, color=%s, archived_at = CASE WHEN %s THEN coalesce(archived_at, now()) ELSE NULL END,"
                 " updated_at=now() WHERE id=%s",
                 (st["name"], parent, st["visibility"], st["seats"], st["zero_retention"], st["confidential"],
-                 archived, fid))
+                 st["color"], archived, fid))
             await conn.commit()
         return {"id": fid}
 
@@ -398,7 +449,8 @@ class Library:
             args += [like, like]
         sql = ("SELECT r.id, r.created_at, r.status, jsonb_array_length(r.seats),"
                " (SELECT count(*) FROM jsonb_array_elements(r.seats) s WHERE s->>'ok' = 'true'),"
-               " r.cost_usd, r.duration_ms, r.user_ref, r.clerk->'structure', r.brief, r.folder_id, r.tags, r.archived_at"
+               " r.cost_usd, r.duration_ms, r.user_ref, r.clerk->'structure', r.brief, r.folder_id, r.tags, r.archived_at,"
+               " (SELECT jsonb_object_agg(s->>'role', s->>'model') FROM jsonb_array_elements(r.seats) s)"
                " FROM council_runs r WHERE " + " AND ".join(where) +
                " ORDER BY r.created_at DESC LIMIT %s OFFSET %s")
         async with await self._conn() as conn:
@@ -408,6 +460,10 @@ class Library:
         for r in rows[:limit]:
             d = summarize_row(r[:10])
             fid = str(r[10]) if r[10] else None
+            models = r[13] or {}
+            # which seat each colored bar is, for the label shown on hover
+            d["lean_seats"] = [{"role": role, "model": models.get(role), "lean": lean}
+                               for role, lean in zip(d.pop("lean_roles"), d["leans"])]
             d.update({"folder_id": fid, "tags": list(r[11] or []), "archived": r[12] is not None,
                       "folder_path": " › ".join(f["name"] for f in chain(folders, fid)) if fid else "Unfiled"})
             runs.append(d)
