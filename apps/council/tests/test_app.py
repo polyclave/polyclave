@@ -52,8 +52,9 @@ class MemoryRecords:
         return self.runs.get(run_id)
 
 
-def gateway(fail_models=(), think_models=()):
+def gateway(fail_models=(), think_models=(), junk_structure_once=False, no_response_format=False):
     calls = []
+    junk = {"left": 1 if junk_structure_once else 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == "Bearer gw-key"
@@ -66,8 +67,13 @@ def gateway(fail_models=(), think_models=()):
                                   "reasoning_content": "thinking..."}, "finish_reason": "length"}],
                                   "usage": {"completion_tokens": body["max_tokens"]}},
                                   headers={"x-litellm-response-cost": "0.002"})
+        if no_response_format and "response_format" in body:
+            return httpx.Response(400, json={"error": {"message": "response_format not supported"}})
         text = f"answer from {body['model']}"
-        if body["messages"][0]["content"].startswith("You turn a council"):
+        if body["messages"][0]["content"].startswith("You turn a council") and junk["left"]:
+            junk["left"] -= 1
+            text = "Here is the record: verdict is to use Git."
+        elif body["messages"][0]["content"].startswith("You turn a council"):
             text = json.dumps({"verdict": "Use Git for docs.",
                                "seats": [{"role": "Architecture", "stance": "Git", "lean": "agree", "point": "p"},
                                          {"role": "Red team", "stance": "Wiki", "lean": "disagree", "point": "q"},
@@ -81,13 +87,13 @@ def gateway(fail_models=(), think_models=()):
     return httpx.MockTransport(handler), calls
 
 
-def make_client(config_file, monkeypatch, records=None, fail_models=(), think_models=()):
+def make_client(config_file, monkeypatch, records=None, fail_models=(), think_models=(), **gw):
     monkeypatch.setenv("COUNCIL_CONFIG", config_file)
     monkeypatch.setenv("COUNCIL_API_KEY", KEY)
     monkeypatch.setenv("GATEWAY_KEY", "gw-key")
     monkeypatch.setenv("GATEWAY_URL", "http://gateway")
     monkeypatch.setattr(council_app, "CONFIG_PATH", config_file)
-    transport, calls = gateway(fail_models, think_models)
+    transport, calls = gateway(fail_models, think_models, **gw)
     settings = council_app.Settings.__new__(council_app.Settings)
     settings.api_key, settings.gateway_url, settings.gateway_key, settings.database_url = KEY, "http://gateway", "gw-key", ""
     settings.config = council_app.load_config(config_file)
@@ -251,3 +257,26 @@ def test_event_stream_for_the_front_end(config_file, monkeypatch):
     assert events[-3:] == ["clerk", "structure", "done"]
     run = list(records.runs.values())[0]
     assert run["user"] == "web:raj"
+
+
+def test_parse_structure_skips_thinking_and_stray_braces():
+    text = '<think>maybe {"verdict": "No."}</think>Note {not json}. ```json\n{"Verdict": "Yes.", "steps": []}\n```'
+    assert council_app.parse_structure(text, ["A"])["verdict"] == "Yes."
+    assert council_app.structure_from('{"answer": 1}', ["A"]) == (None, "a JSON object without a verdict")
+
+
+def test_structure_is_asked_again_when_unreadable(config_file, monkeypatch, caplog):
+    client, records, calls = make_client(config_file, monkeypatch, junk_structure_once=True)
+    with client:
+        run_id = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()["council_run"]["id"]
+    assert records.runs[run_id]["clerk"]["structure"]["verdict"] == "Use Git for docs."
+    st_calls = [c for c in calls if c["messages"][0]["content"].startswith("You turn a council")]
+    assert len(st_calls) == 2 and st_calls[0]["response_format"] == {"type": "json_object"}
+    assert "no JSON object" in caplog.text and "Should we use Git" not in caplog.text
+
+
+def test_structure_without_response_format_support(config_file, monkeypatch):
+    client, records, _ = make_client(config_file, monkeypatch, no_response_format=True)
+    with client:
+        run_id = client.post("/v1/chat/completions", json=BRIEF, headers=AUTH).json()["council_run"]["id"]
+    assert records.runs[run_id]["clerk"]["structure"]["verdict"] == "Use Git for docs."

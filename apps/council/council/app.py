@@ -169,15 +169,18 @@ def _text_of(message: dict[str, Any]) -> str:
 
 
 async def call_model(client: httpx.AsyncClient, s: Settings, model: str, messages: list[dict[str, Any]],
-                     max_tokens: int, user: str | None) -> dict[str, Any]:
+                     max_tokens: int, user: str | None, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     """One answer from the gateway. Reasoning models spend part of max_tokens thinking; when one
-    runs out before writing anything, it is asked once more with twice the room."""
-    res = await _call_once(client, s, model, messages, max_tokens, user)
+    runs out before writing anything, it is asked once more with twice the room. `extra` adds
+    request fields (such as response_format); if the gateway refuses them, the call is made without."""
+    res = await _call_once(client, s, model, messages, max_tokens, user, extra)
+    if extra and not res["ok"] and str(res.get("error", "")).startswith("HTTP 400"):
+        res = await _call_once(client, s, model, messages, max_tokens, user)
     if not res["ok"] and res.get("finish_reason") == "length" and res.get("error") == "empty answer":
         bigger = min(max_tokens * 2, s.config["limits"]["retryMaxTokens"])
         if bigger > max_tokens:
             first_cost, first_seconds = res.get("cost_usd", 0.0), res.get("seconds", 0.0)
-            res = await _call_once(client, s, model, messages, bigger, user)
+            res = await _call_once(client, s, model, messages, bigger, user, extra)
             res["cost_usd"] = float(res.get("cost_usd") or 0) + float(first_cost or 0)
             res["seconds"] = round(float(res.get("seconds") or 0) + float(first_seconds or 0), 1)
             res["retried"] = True
@@ -187,9 +190,9 @@ async def call_model(client: httpx.AsyncClient, s: Settings, model: str, message
 
 
 async def _call_once(client: httpx.AsyncClient, s: Settings, model: str, messages: list[dict[str, Any]],
-                     max_tokens: int, user: str | None) -> dict[str, Any]:
+                     max_tokens: int, user: str | None, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     started = time.monotonic()
-    body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": max_tokens}
+    body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": max_tokens, **(extra or {})}
     if user:
         body["user"] = user
     try:
@@ -269,17 +272,35 @@ and nothing else, in this shape:
 marked in each. 2 to 4 steps in order. 0 to 3 open questions. Use only what the seats and the clerk said."""
 
 
+def _json_object(text: str) -> tuple[dict[str, Any] | None, str]:
+    """The first JSON object in a reply with a verdict, and why there is none. Skips thinking
+    blocks and code fences and tries every opening brace, so text around the object does no harm."""
+    while "<think>" in text and "</think>" in text:
+        text = text[:text.index("<think>")] + text[text.index("</think>") + 8:]
+    dec, found_any, i = json.JSONDecoder(), False, text.find("{")
+    while i >= 0:
+        try:
+            d, _ = dec.raw_decode(text, i)
+        except ValueError:
+            d = None
+        if isinstance(d, dict):
+            found_any = True
+            d = {str(k).lower(): v for k, v in d.items()}
+            if isinstance(d.get("verdict"), str) and d["verdict"].strip():
+                return d, ""
+        i = text.find("{", i + 1)
+    return None, ("a JSON object without a verdict" if found_any else "no JSON object")
+
+
 def parse_structure(text: str, roles: list[str]) -> dict[str, Any] | None:
     """The clerk's JSON for the record, checked and trimmed; None when it is not usable."""
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
-        return None
-    try:
-        d = json.loads(text[start:end + 1])
-    except ValueError:
-        return None
-    if not isinstance(d, dict) or not isinstance(d.get("verdict"), str) or not d["verdict"].strip():
-        return None
+    return structure_from(text, roles)[0]
+
+
+def structure_from(text: str, roles: list[str]) -> tuple[dict[str, Any] | None, str]:
+    d, why = _json_object(text)
+    if d is None:
+        return None, why
     lean_ok, mark_ok = {"agree", "disagree", "caution"}, {"agree", "disagree", "silent"}
     seats = [{"role": x["role"], "stance": str(x.get("stance", ""))[:40], "point": str(x.get("point", ""))[:200],
               "lean": x.get("lean") if x.get("lean") in lean_ok else "caution"}
@@ -294,7 +315,7 @@ def parse_structure(text: str, roles: list[str]) -> dict[str, Any] | None:
              for x in (d.get("steps") or [])[:4] if isinstance(x, dict) and x.get("title")]
     questions = [str(q)[:240] for q in (d.get("open_questions") or [])[:3] if isinstance(q, str) and q.strip()]
     return {"verdict": d["verdict"].strip()[:200], "seats": seats, "claims": claims, "steps": steps,
-            "open_questions": questions}
+            "open_questions": questions}, ""
 
 
 def structure_messages(convo: list[dict[str, Any]], results: list[dict[str, Any]], summary: str) -> list[dict[str, Any]]:
@@ -381,20 +402,33 @@ class Council:
         # The record's data (verdict, stances, claims, steps, open questions), from the clerk.
         structure = None
         if clerk.get("ok"):
-            st_task = asyncio.create_task(call_model(self.client, self.s, cfg["clerk"]["model"],
-                                                     structure_messages(convo, final, clerk["text"]),
-                                                     cfg["limits"]["clerkMaxTokens"], user))
-            while True:
-                done, _ = await asyncio.wait({st_task}, timeout=KEEPALIVE_SECONDS)
-                if done:
+            roles = [r["role"] for r in final]
+            msgs = structure_messages(convo, final, clerk["text"])
+            for attempt in (1, 2):
+                st_task = asyncio.create_task(call_model(self.client, self.s, cfg["clerk"]["model"], msgs,
+                                                         cfg["limits"]["clerkMaxTokens"], user,
+                                                         {"response_format": {"type": "json_object"}}))
+                while True:
+                    done, _ = await asyncio.wait({st_task}, timeout=KEEPALIVE_SECONDS)
+                    if done:
+                        break
+                    yield "wait", None
+                st = st_task.result()
+                clerk["cost_usd"] = float(clerk.get("cost_usd") or 0) + float(st.get("cost_usd") or 0)
+                if st.get("ok"):
+                    structure, why = structure_from(st["text"], roles)
+                else:
+                    why = f"the call failed: {st.get('error')}"
+                if structure is not None:
                     break
-                yield "wait", None
-            st = st_task.result()
-            clerk["cost_usd"] = float(clerk.get("cost_usd") or 0) + float(st.get("cost_usd") or 0)
-            if st.get("ok"):
-                structure = parse_structure(st["text"], [r["role"] for r in final])
-            if structure is None:
-                log.warning("run %s: the record's structure could not be read", run_id)
+                # Counts only in the log: never the brief or an answer.
+                log.warning("run %s: the record's structure could not be read (attempt %d): %s; "
+                            "finish_reason=%s, output_tokens=%s, chars=%d", run_id, attempt, why,
+                            st.get("finish_reason"), st.get("output_tokens"), len(st.get("text") or ""))
+                if st.get("ok"):
+                    msgs = msgs + [{"role": "assistant", "content": st["text"]},
+                                   {"role": "user", "content": "That was not one JSON object with a verdict. "
+                                    "Reply again with only the JSON object, in the shape given, and nothing else."}]
         clerk["structure"] = structure
         yield "structure", structure
 
