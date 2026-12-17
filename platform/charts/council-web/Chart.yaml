@@ -2,5 +2,5 @@ apiVersion: v2
 name: polyclave-council-web
 description: The council front end at council.<domain> (apps/council-web), with Keycloak sign-in; it talks to the council service inside the cluster.
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.1.1
+appVersion: "0.1.1"
