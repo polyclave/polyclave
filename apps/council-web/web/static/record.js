@@ -144,6 +144,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('questions-list').replaceChildren(...st.open_questions.map((x) => PC.el('p', { text: x })));
   }
   const estd = rec.rules && rec.rules.estimate;
+  // compact (Phase 7.2): estimated and actual as two thin bars, the estimate marked on each
+  if (estd) {
+    const bar = (k, got, est, txt, estTxt, cls) => {
+      const top = Math.max(got, est) || 1;
+      const fill = PC.el('span', { class: 'efill ' + cls });
+      fill.style.setProperty('--w', ((100 * got) / top).toFixed(1) + '%');
+      const mark = PC.el('span', { class: 'emark' });
+      mark.style.setProperty('--at', ((100 * est) / top).toFixed(1) + '%');
+      return PC.el('div', { class: 'erow' }, PC.el('span', { class: 'row' }, PC.el('span', { text: k }),
+        PC.el('span', {}, txt, PC.el('span', { class: 'of', text: ' / est ' + estTxt }))), PC.el('span', { class: 'ebar' }, fill, mark));
+    };
+    $('estcard').hidden = false;
+    $('estbars').replaceChildren(
+      bar('cost', rec.cost_usd, estd.about_usd, '$' + Number(rec.cost_usd).toFixed(3), '$' + Number(estd.about_usd).toFixed(3), 'cost'),
+      bar('time', rec.duration_ms / 1000, estd.seconds, PC.secs(rec.duration_ms), PC.secs(estd.seconds * 1000), 'time'));
+  }
   $('facts').append(
     PC.el('dt', { text: 'By' }), PC.el('dd', { text: (rec.user || '').replace(/^web:/, '') || 'the workspace' }),
     PC.el('dt', { text: 'Seats' }), PC.el('dd', { class: 'mono', text: `${answered} of ${rec.seats.length} answered` }),
@@ -164,7 +180,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       : sc ? [['Answers', sc === 'one' ? 'one model' : `${rec.seats.length} seats, at once`], ['Scores', 'the clerk scores each point'], ['Your call', 'accept, reject or edit each point']] : null;
   if (how && pts.length) {
     $('howstrip').hidden = false;
-    $('howstrip').replaceChildren(...how.map(([t, d], i) => PC.el('li', {}, PC.el('span', { class: 'n', text: String(i + 1) }), PC.el('span', {}, PC.el('b', { text: t }), PC.el('span', { text: d })))));
+    $('howstrip').replaceChildren(...how.map(([t, d], i) => PC.el('li', { class: i < how.length - 1 ? 'done' : 'now' },
+      PC.el('span', { class: 'n', text: String(i + 1) }), PC.el('span', {}, PC.el('b', { text: t }), PC.el('span', { text: d })))));
   }
   let mine = false;
   const colorOf = Object.fromEntries(rec.seats.map((s) => [s.role, s.color || '#8B9BB4']));
@@ -182,7 +199,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('points-sec').hidden = false;
     const editing = new Set([...document.querySelectorAll('.point.editing')].map((e) => e.dataset.n));
     editing.delete(closing);
-    $('points').replaceChildren(...pts.map((p, n) => {
+    // compact (Phase 7.2): the points as a table; this row names its columns
+    const head = PC.el('div', { class: 'phead only-compact', 'aria-hidden': 'true' },
+      PC.el('span', { text: '#' }), PC.el('span', { text: 'point and challenge' }), PC.el('span', { text: 'evid · feas · cost' }),
+      PC.el('span', { text: 'status' }), PC.el('span', { text: mine ? 'your call' : '' }));
+    $('points').replaceChildren(head, ...pts.map((p, n) => {
       const c = calls[String(n)];
       const stt = c ? c.state : 'open';
       const scores = [['Evidence', p.scores.evidence, 'mint'], ['Feasibility', p.scores.feasibility, 'blue'], ['Cost to act', p.scores.cost, 'cream']];
@@ -190,7 +211,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         PC.el('div', { class: 'ptop' }, PC.el('span', { class: 'pn', text: String(n + 1) }),
           PC.el('span', { class: 'ptext', text: p.text }),
           PC.el('span', { class: 'pstat', text: LABEL[stt] || (mine ? 'Your call' : 'Open') })),
-        PC.el('div', { class: 'pscores' }, ...scores.map(([k, v, cls]) => PC.el('span', { class: 'sc ' + cls }, k, ' ', PC.el('b', { text: `${v}/5` }))),
+        PC.el('div', { class: 'pscores' },
+          PC.el('span', { class: 'scs', 'aria-label': `Evidence ${p.scores.evidence}, feasibility ${p.scores.feasibility}, cost to act ${p.scores.cost}, out of 5` },
+            ...scores.map(([k, v, cls]) => PC.el('span', { class: 'sc ' + cls, 'aria-hidden': 'true' }, PC.el('span', { class: 'k', text: k + ' ' }), PC.el('b', {}, String(v), PC.el('span', { class: 'of', text: '/5' }))))),
           p.backers.length ? PC.el('span', { class: 'backers', text: 'backed by ' + p.backers.join(', ') }) : null),
         p.challenge && p.challenge.text ? PC.el('p', { class: 'pch' }, (() => { const d = PC.el('span', { class: 'sdot2' }); d.style.setProperty('--dot', colorOf[p.challenge.by] || '#8B9BB4'); return d; })(),
           PC.el('b', { text: p.challenge.by ? p.challenge.by + ' ' : '' }), 'challenged: ', p.challenge.text) : null,
@@ -209,6 +232,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       return box;
     }));
     const count = (k) => pts.filter((_, n) => (calls[String(n)] ? calls[String(n)].state : 'open') === k).length;
+    // the last step of the strip, "Your call", is done when no point is open
+    const last = $('howstrip').lastElementChild;
+    if (last) last.classList.toggle('done', count('open') === 0);
     if (mine) {
       $('callcard').hidden = false;
       $('calltiles').replaceChildren(...[['Accepted', 'accepted', 'mint'], ['Rejected', 'rejected', 'rose'], ['Edited', 'edited', 'lilac'], ['Open', 'open', 'grey']]

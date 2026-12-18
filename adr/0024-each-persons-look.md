@@ -14,4 +14,4 @@ The Phase 6 and 7 screens were made to show the platform well: big headlines, la
 - **The public pages** (signed out, not found) keep their own look: they have no person.
 
 ## Consequences
-The default look changes for everyone on the next page load: compact and light. Anyone who prefers the earlier look picks Comfortable once, on any computer. New screens are written once, with variables, and work in all four looks. The busiest pages get compact layouts of their own in Phase 7.2 steps 2 and 3 (the records list and the record; the brief page and the live session).
+The default look changes for everyone on the next page load: compact and light. Anyone who prefers the earlier look picks Comfortable once, on any computer. New screens are written once, with variables, and work in all four looks. The busiest pages get compact layouts of their own: in step 2 the records list (folders down the left, records as rows, a preview pane) and the record (the points as a table); in step 3 the brief page and the live session. Compact applies only on screens wider than a phone; phones keep the comfortable layout and colors.

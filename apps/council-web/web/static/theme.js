@@ -12,12 +12,19 @@
   };
   apply();
   if (media && media.addEventListener) media.addEventListener('change', apply);
+  // pages that lay out differently when compact (the records list) listen for this
+  const changed = () => document.dispatchEvent(new CustomEvent('pc:look'));
+  // phones always get the comfortable layout (look.css does the same for the styles)
+  const narrow = window.matchMedia ? window.matchMedia('(max-width: 760px)') : null;
+  if (narrow && narrow.addEventListener) narrow.addEventListener('change', changed);
   // the account menu changes the look without reloading the page
   window.PCLook = {
     set(look) {
       if (look.density) html.dataset.density = look.density;
       if (look.theme) html.dataset.theme = look.theme;
       apply();
+      changed();
     },
+    compact: () => html.dataset.density === 'compact' && !(narrow && narrow.matches),
   };
 })();

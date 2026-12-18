@@ -7,6 +7,9 @@
 # - Every signed-in page leaves the server in the person's look: data-density and data-theme on
 #   <html>, the class is-dark for a dark theme, the look stylesheet and the theme script
 # - The look's API needs a session, and changes need this site as origin
+# - The compact records list (Phase 7.2 step 2): the council's summaries say how each council
+#   worked and how far the person's calls have got (counts only), and the list page carries its
+#   folder rail and preview pane
 # - The test runs from inside the front end's pod, with the keys it already holds
 # Calls no model and costs nothing. Prints checks only: no keys, no cookies.
 set -euo pipefail
@@ -21,15 +24,18 @@ use_cluster
 FAILED=0
 URL="https://council.$PC_DOMAIN"
 W_VERSION="$(cat "$REPO_DIR/apps/council-web/VERSION")"
+C_VERSION="$(cat "$REPO_DIR/apps/council/VERSION")"
 L_VERSION="$(cat "$REPO_DIR/apps/library/VERSION")"
 
 say "Components"
-for a in library council-web; do
+for a in library council council-web; do
   s="$(kubectl -n argocd get application "$a" -o jsonpath='{.status.sync.status}/{.status.health.status}' 2>/dev/null || true)"
   [ "$s" = "Synced/Healthy" ] && ok "$a: Synced/Healthy" || fail "$a is ${s:-missing}"
 done
 img="$(kubectl -n library get deploy library -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
 [ "$img" = "ghcr.io/polyclave/library:$L_VERSION" ] && ok "library service image $L_VERSION" || fail "library image is ${img:-missing}, expected $L_VERSION"
+img="$(kubectl -n council get deploy council -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
+[ "$img" = "ghcr.io/polyclave/council:$C_VERSION" ] && ok "council service image $C_VERSION" || fail "council image is ${img:-missing}, expected $C_VERSION"
 img="$(kubectl -n council-web get deploy council-web -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
 [ "$img" = "ghcr.io/polyclave/council-web:$W_VERSION" ] && ok "front end image $W_VERSION" || fail "front end image is ${img:-missing}, expected $W_VERSION"
 
@@ -65,6 +71,13 @@ def lib(method, user, body=None):
     except urllib.error.HTTPError as e:
         return e.code, None
 
+def council(method, path, body=None):
+    req = urllib.request.Request(os.environ["COUNCIL_URL"] + path, method=method,
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Authorization": "Bearer " + os.environ["COUNCIL_API_KEY"], "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read())
+
 def page(path):
     cookie = sign(os.environ["SESSION_SECRET"].encode(), {"sub": ME, "username": ME, "name": "Exit test", "admin": False,
                                                           "email": "", "passkey": False, "idt": "", "exp": time.time() + 300})
@@ -88,6 +101,12 @@ try:
     res["refused"] = all(lib("PUT", ME, b)[0] == 400 for b in ({"theme": "blue"}, {"density": "tiny"}, {"font": "big"}))
     _, after = lib("GET", OTHER)
     res["private"] = before is not None and after == before
+    ids = [r["id"] for r in council("GET", "/v1/runs?limit=5")["runs"]]
+    sel = council("POST", "/v1/runs/select", {"ids": ids, "limit": 5})["runs"]
+    res["summaries"] = bool(sel) and all({"scenario", "points", "calls", "open_calls", "final"} <= set(r) for r in sel)
+    lib("PUT", ME, {"density": "compact", "theme": "light"})
+    t = page("/folders/all")
+    res["compactList"] = all(x in t for x in ('id="rail"', 'id="preview"', 'id="keyline"')) and 'id="estcard"' in page("/records/" + ids[0])
     code, got = lib("PUT", ME, {"density": "compact", "theme": "light"})
     res["reset"] = code == 200 and got["density"] == "compact" and got["theme"] == "light"
 except Exception as e:  # which step stopped, never content
@@ -115,6 +134,8 @@ checks = [
     ("pages", "home, new brief, live session and records pages open in that look (dark: class is-dark)"),
     ("refused", "unknown densities, themes and settings are refused"),
     ("private", "one person's change leaves another person's look as it was"),
+    ("summaries", "the council's summaries carry the scenario, the points and the calls made (counts only)"),
+    ("compactList", "the records list has its folder rail and preview pane; the record its estimate bars"),
     ("reset", "the test identity is back to compact and light"),
 ]
 bad = 0
@@ -131,6 +152,7 @@ echo "  Then, in a browser (only a person can do this):"
 echo "    1. https://council.$PC_DOMAIN : click your initials; Density and Theme are in the menu."
 echo "    2. Pick Dark, then Comfortable: the page changes at once. Reload: it stays."
 echo "    3. Open the site in another browser: the same look. Pick Match system and switch the device's theme."
+echo "    4. Compact: a folder shows the folders on the left, the records as rows and a preview; J and K move, Enter opens."
 echo
 if [ "$FAILED" -eq 0 ]; then
   echo "Look exit test: PASS"

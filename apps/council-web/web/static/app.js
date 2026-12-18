@@ -144,6 +144,38 @@ PC.ring = (seats, allowed, size = 24, center = null) => {
 };
 
 // A month heading for a date: "December 2026".
+// Compact (Phase 7.2): the person chose it and the screen is wider than a phone.
+PC.compact = () => Boolean(window.PCLook && window.PCLook.compact());
+// "Dec 17 21:04", for lists
+PC.stamp = (iso) => {
+  const d = new Date(iso);
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' '
+    + d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+};
+// An SVG element (PC.el makes HTML ones).
+PC.svg = (tag, attrs = {}, ...kids) => {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  for (const k of kids) e.append(k);
+  return e;
+};
+// The council as a small device: the seats around the clerk, each in its color, wired to the middle.
+PC.councilMark = (seats, size = 96) => {
+  const n = Math.max(1, seats.length);
+  const svg = PC.svg('svg', { width: String(size), height: String(size), viewBox: '0 0 100 100', 'aria-hidden': 'true', class: 'cmark' });
+  const wires = PC.svg('g', { class: 'wires' });
+  const dots = [];
+  seats.forEach((s, i) => {
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+    const x = (50 + 38 * Math.cos(a)).toFixed(1), y = (50 + 38 * Math.sin(a)).toFixed(1);
+    wires.append(PC.svg('path', { d: `M50 50L${x} ${y}` }));
+    dots.push(PC.svg('circle', { cx: x, cy: y, r: '6.5', fill: s.color || '#8B9BB4', class: s.ok === false ? 'off' : '' }));
+  });
+  svg.append(PC.svg('circle', { cx: '50', cy: '50', r: '30', class: 'ring' }), wires, ...dots,
+    PC.svg('rect', { x: '40', y: '40', width: '20', height: '20', rx: '4', class: 'core' }), PC.svg('circle', { cx: '50', cy: '50', r: '3', fill: '#178A4A' }));
+  return svg;
+};
+
 PC.month = (iso) => new Date(iso).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 PC.dayBlock = (iso) => {
   const d = new Date(iso);
@@ -187,7 +219,7 @@ document.addEventListener('keydown', (e) => {
 // The keyboard shortcuts, in a dialog (the ? key, and the account menu).
 PC.shortcuts = () => {
   const keys = [['/', 'Search records, folders and tags'], ['N', 'New brief'], ['G', 'Go to a folder'],
-    ['F', 'Follow-up, on a record'], ['← →', 'Previous and next record'], ['⌘↵', 'Convene the council, on a brief'],
+    ['F', 'Follow-up, on a record'], ['← →', 'Previous and next record'], ['J K', 'Move through a compact list of records'], ['Enter', 'Open the record picked in a compact list'], ['⌘↵', 'Convene the council, on a brief'],
     ['Esc', 'Back, or close'], ['?', 'These shortcuts']];
   const dlg = PC.el('dialog', { class: 'dlg keysdlg', 'aria-label': 'Keyboard shortcuts' },
     PC.el('h2', { text: 'Keyboard shortcuts' }),

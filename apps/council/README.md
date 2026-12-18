@@ -36,7 +36,7 @@ Since Phase 7.1 step 1 ([ADR 0022](../../adr/0022-service-boundaries.md)) folder
 | Endpoint | What it does |
 | --- | --- |
 | `GET /v1/seats` | The seats: role, model, color, what the provider keeps |
-| `POST /v1/runs/select` | `{ids, q, limit, offset}`: summaries of those records, newest first, searching brief and verdict |
+| `POST /v1/runs/select` | `{ids, q, limit, offset}`: summaries of those records, newest first, searching brief and verdict; each says its `scenario`, how many `points` it has, the person's `calls` so far (counts of accepted, edited, rejected), `open_calls` and whether the `final` decision is written (Phase 7.2: counts only, no text) |
 
 The record keeps a copy of the rules that applied (`rules`). Phase 7.0's tables (`council_folders`, `council_drafts`) and columns (`folder_id`, `tags`, `archived_at`) stay in the database unused after `scripts/do/66-move-folders-to-library.sh` copies them to the library; a later release drops them.
 
