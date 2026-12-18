@@ -40,10 +40,17 @@
   <div class="rec2">
     <article aria-live="polite">
       <div>
-        <div class="metaline"><a class="fchip" id="fchip" href="/folders/unfiled"><span class="swatch" id="fswatch"></span><span id="fname">Unfiled</span></a><span class="when" id="when"></span></div>
+        <div class="metaline"><a class="fchip" id="fchip" href="/folders/unfiled"><span class="swatch" id="fswatch"></span><span id="fname">Unfiled</span></a><span class="scen-chip" id="scen-chip" hidden></span><span class="when" id="when"></span></div>
         <h1 id="verdict">Loading…</h1>
         <p class="brief2" id="brief"></p>
       </div>
+      <ol class="howstrip" id="howstrip" hidden aria-label="How the council worked"></ol>
+      <section id="final-sec" hidden><h2>The final decision</h2><div class="finalbox" id="final"></div></section>
+      <section id="points-sec" hidden>
+        <h2>The points, scored</h2>
+        <p class="note" id="points-note">Scores 1 to 5: evidence, feasibility, cost to act (5 is cheapest)</p>
+        <div class="points" id="points"></div>
+      </section>
       <section id="lean-sec" hidden aria-label="How the seats lean">
         <div class="seatblocks" id="blocks"></div>
         <p class="legend2" id="legend"></p>
@@ -55,6 +62,13 @@
       <section><h2>Every seat's answer</h2><div class="answers" id="answers"></div></section>
     </article>
     <aside>
+      <div class="card2 callcard" id="callcard" hidden>
+        <h2>Your call so far</h2>
+        <div class="calltiles" id="calltiles"></div>
+        <button type="button" class="primary2 wide" id="write-final">Write the final decision</button>
+        <p class="note" id="final-note">The final decision keeps your accepted and edited points, in your words, and notes what you rejected. The council's answers stay as they were.</p>
+        <p class="err" id="call-err" hidden></p>
+      </div>
       <div class="card2 acts2">
         <a class="primary2" id="follow" href="/new">Ask a follow-up <kbd>F</kbd></a>
         <div class="row3">
@@ -67,6 +81,7 @@
       <div class="card2"><h2>Tags</h2><div class="tagrow" id="tags"></div></div>
       <div class="card2"><h2>Where the brief went</h2><p class="note light-note">What each provider keeps of it</p><div class="keeps2" id="keeps"></div></div>
       <div class="qcard" id="questions" hidden><span class="label">Open questions</span><div id="questions-list"></div></div>
+      <div class="card2" id="council-card" hidden><h2>The council for this run</h2><div class="cmodels" id="council-models"></div></div>
       <div class="card2"><dl class="facts2" id="facts"></dl></div>
     </aside>
   </div>

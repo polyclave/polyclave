@@ -5,7 +5,7 @@ cloud: do
 domain: polyclave.com
 
 # Built from apps/council by .github/workflows/council-image.yml; the tag is apps/council/VERSION.
-image: ghcr.io/polyclave/council:0.3.1
+image: ghcr.io/polyclave/council:0.7.0
 
 # The seats, roles, clerk and limits are in files/council.yaml.
 
@@ -13,6 +13,10 @@ image: ghcr.io/polyclave/council:0.3.1
 # workspace presents), GATEWAY_KEY (the council's own gateway key, registered by
 # 82-gateway-keys.sh) and DATABASE_URL (the council database, private network).
 gatewayUrl: http://litellm.models.svc:4000
+# Folders and their rules live in the library service (ADR 0022); LIBRARY_API_KEY is in council-env.
+libraryUrl: http://library.library.svc:8000
+# Estimates, the month's budget and typical answers live in the catalog service; CATALOG_API_KEY is in council-env.
+catalogUrl: http://catalog.catalog.svc:8000
 
 resources:
   requests:

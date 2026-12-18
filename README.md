@@ -26,7 +26,8 @@ Website: [polyclave.com](https://polyclave.com) · Built on the [K8AI](https://k
 | Council front end (v0.2, Phase 6.1): `council.<domain>`: convene the council, watch the seats answer, decision records with verdict, stances and steps; Keycloak sign-in | implemented | [`apps/council-web/`](apps/council-web/), [`platform/charts/council-web/`](platform/charts/council-web/), [ADR 0018](adr/0018-council-front-end.md) |
 | One sign-in and one look (v0.2, Phase 6.2): one Polyclave sign-in page with passkeys first, no app login pages, `deploy.<domain>` for the deployment console, the cluster console signed in at the Gateway, one "signed out" page | implemented | [`platform/charts/identity/files/theme/`](platform/charts/identity/files/theme/), [`platform/charts/cluster-console/`](platform/charts/cluster-console/), [ADR 0019](adr/0019-one-sign-in-one-look.md) |
 | Every address behaves well (v0.2, Phase 6.3): no app screen before sign-in, pages drawn once, a not-found page for any made-up address | implemented | [`platform/charts/hello/templates/any-address.yaml`](platform/charts/hello/templates/any-address.yaml), [ADR 0020](adr/0020-every-address-behaves.md) |
-| Folders, tags and archive (v0.2, Phase 7.0): decision records in private or shared folders with tags and an archive; a folder's seat rules (zero-retention seats only) enforced by the council service | implemented | [`apps/council/council/library.py`](apps/council/council/library.py), [`apps/council-web/`](apps/council-web/), [ADR 0021](adr/0021-folders.md) |
+| Folders, tags and archive (v0.2, Phase 7.0): decision records in private or shared folders with tags and an archive; a folder's seat rules (zero-retention seats only) enforced by the council service | implemented | [`apps/library/`](apps/library/), [`apps/council-web/`](apps/council-web/), [ADR 0021](adr/0021-folders.md) |
+| Service boundaries (v0.2, Phase 7.1): business logic in its own services with their own databases; folders in the library service; models, prices, estimates and the budget in the catalog service; the front end holds no business rules; scenarios (one model, draft and check, focused, full council with round 2), scored points and the person's call ([ADR 0023](adr/0023-scenarios-and-calls.md)) | implemented | [`docs/architecture.md`](docs/architecture.md), [`apps/library/`](apps/library/), [`apps/catalog/`](apps/catalog/), [ADR 0022](adr/0022-service-boundaries.md) |
 | Admin server (tools, keys, SSH from anywhere) | implemented | [`scripts/admin/`](scripts/admin/) |
 | Infrastructure for AWS | concept (stub) | [`infra/tofu/aws/`](infra/tofu/aws/) |
 | Architecture decision records | written | [`adr/`](adr/) |
@@ -66,7 +67,7 @@ Polyclave keeps four things independent, so each can change without touching the
 polyclave/
 ├── versions.lock       # every pinned version, never "latest"
 ├── compose/            # single-machine setup (v0.1)
-├── apps/               # our own apps: the council service and its front end (tests, images built by CI)
+├── apps/               # our own apps: the council, library and catalog services and the front end (tests, images built by CI)
 ├── platform/           # what Argo CD installs: app of apps, charts, values, encrypted secrets
 ├── mirror/             # every image the platform runs, copied to our registry
 ├── modules/            # one folder per platform module, K8AI module format

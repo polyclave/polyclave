@@ -4,8 +4,21 @@
 
 PC.lib = {};
 
+// The seats a folder's constraints leave in (the council service enforces the same rule; this is
+// only for showing it): the roles it allows, and with zero-retention, seats that keep nothing.
+PC.lib.rulesOf = (seats, c) => {
+  let allowed = seats.filter((s) => !c.roles || c.roles.includes(s.role));
+  if (c.zero_retention) allowed = allowed.filter((s) => s.keeps === 'nothing');
+  const roles = allowed.map((s) => s.role);
+  return { ...c, seats: roles, limited: roles.length < seats.length };
+};
+
 PC.lib.load = async () => {
-  const lib = await PC.api('/api/library');
+  const [lib, seatInfo] = await Promise.all([PC.api('/api/library'), PC.api('/api/seats')]);
+  lib.seats = seatInfo.seats;
+  lib.clerk = seatInfo.clerk;      // the clerk's default model
+  lib.limits = seatInfo.limits;    // the answer limits ("at most")
+  for (const f of lib.folders) f.rules = PC.lib.rulesOf(lib.seats, f.constraints);
   lib.byId = new Map(lib.folders.map((f) => [f.id, f]));
   lib.children = new Map();
   for (const f of lib.folders) {

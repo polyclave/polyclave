@@ -7,7 +7,7 @@ domain: polyclave.com
 host: council                    # the front end is at council.<domain>
 
 # Built from apps/council-web by .github/workflows/council-web-image.yml; the tag is apps/council-web/VERSION.
-image: ghcr.io/polyclave/council-web:0.2.1
+image: ghcr.io/polyclave/council-web:0.5.0
 
 # Who may sign in (Keycloak realm role) and for how long a sign-in lasts.
 requiredRole: workspace-user
@@ -15,9 +15,14 @@ sessionHours: 8
 
 # The council service inside the cluster (platform/charts/council).
 councilUrl: http://council.council.svc:8000
+# The library service inside the cluster (platform/charts/library): folders and saved briefs.
+libraryUrl: http://library.library.svc:8000
+# The catalog service inside the cluster (platform/charts/catalog): models, prices and the budget.
+catalogUrl: http://catalog.catalog.svc:8000
 
 # Secrets come from council-web-env (scripts/do/61-write-secrets.sh): OIDC_CLIENT_SECRET (the
-# Keycloak client council-web), SESSION_SECRET (signs the session cookie) and COUNCIL_API_KEY.
+# Keycloak client council-web), SESSION_SECRET (signs the session cookie), COUNCIL_API_KEY,
+# LIBRARY_API_KEY and CATALOG_API_KEY.
 
 # Longest a request may run: a council run streams for up to several minutes.
 requestTimeout: 900s

@@ -44,12 +44,21 @@
         <textarea id="brief-text" maxlength="20000" required placeholder="A decision, a plan or a question. Say what you know and what you are unsure of."></textarea>
         <div class="foot">
           <span class="lbl">Tags</span><span id="tags-slot" class="grow"></span>
-          <span class="btns">
-            <button type="button" class="ghost2" id="save">Save as draft</button>
-            <button type="submit" class="convene" id="convene">Convene the council <kbd>⌘↵</kbd></button>
-          </span>
         </div>
       </form>
+      <div class="scen">
+        <h2>How should the council work?</h2>
+        <div class="scards" id="scenarios" role="radiogroup" aria-label="Scenario"></div>
+      </div>
+      <div class="panel2 roster" id="roster-panel">
+        <div class="roster-head">
+          <h2 id="roster-title">Who answers</h2>
+          <span class="roster-sub" id="roster-sub"></span>
+        </div>
+        <div class="mycouncils" id="mycouncils"></div>
+        <div id="roster" role="list"></div>
+        <div class="rrow2 clerkrow" id="clerk-row"></div>
+      </div>
       <p class="okline" id="saved" hidden></p>
       <div class="err" id="error" hidden></div>
       <div id="drafts" hidden>
@@ -58,15 +67,27 @@
       </div>
     </section>
     <aside>
+      <div class="est" id="est" aria-live="polite">
+        <span class="est-k" id="est-k">Estimate before you convene</span>
+        <div class="est-big"><span class="about">about</span><b id="est-about">…</b><span class="most" id="est-max"></span></div>
+        <div class="est-tiles">
+          <div class="tile blue"><span class="k">Time</span><b id="est-time">…</b></div>
+          <div class="tile cream"><span class="k">Answering</span><b id="est-seats">…</b></div>
+        </div>
+        <div class="est-left">
+          <span class="row"><span>Left this month</span><span class="mono" id="est-left">…</span></span>
+          <span class="ebar"><span id="est-bar" class="efill"></span></span>
+        </div>
+        <p class="est-why" id="est-why">From each model's price and its typical answer length and time in your past records; "at most" uses the answer limits.</p>
+        <p class="est-over" id="est-over" hidden></p>
+        <button type="button" class="convene big" id="convene">Convene the council <kbd>⌘↵</kbd></button>
+        <button type="button" class="ghost2" id="save">Save as draft</button>
+      </div>
       <div class="panel2">
         <h2>Filed in</h2>
         <p class="fixed2" id="follow-note" hidden></p>
         <div class="fpick" id="fpick" role="group" aria-label="Folder"></div>
-      </div>
-      <div class="panel2 reads">
-        <h2>Who will read it</h2>
-        <div id="ring"></div>
-        <p id="reads-note"></p>
+        <p class="znote" id="zero-note" hidden></p>
       </div>
     </aside>
   </div>

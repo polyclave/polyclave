@@ -1,0 +1,20 @@
+# The library service (apps/library): folders and their rules, where each decision record sits,
+# tags, the archive and saved briefs, in its own database. Phase 7.1, ADR 0022. Internal only:
+# the council service and the council front end call it at library.library.svc:8000.
+# Set by the app of apps (platform/apps): cloud and domain.
+cloud: do
+domain: polyclave.com
+
+# Built from apps/library by .github/workflows/library-image.yml; the tag is apps/library/VERSION.
+image: ghcr.io/polyclave/library:0.3.0
+
+# Secrets come from library-env (scripts/do/61-write-secrets.sh): LIBRARY_API_KEY (what the
+# council service and the front end present) and DATABASE_URL (the library database, private
+# network).
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 384Mi

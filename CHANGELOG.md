@@ -2,6 +2,26 @@
 
 Every release of the Polyclave platform, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases are numbered as in [`docs/phases/`](docs/phases/README.md): each phase of v0.2 is one release. Each entry links the phase write-up, which has the details, the decisions and the evidence. Author: Raj Mars Marni.
 
+## [v0.2.10] - 2026-12-18
+
+Phase 7.1: service boundaries, model choice and scenarios. [Write-up](docs/phases/phase-7-1-scenarios.md) · [ADR 0022](adr/0022-service-boundaries.md) · [ADR 0023](adr/0023-scenarios-and-calls.md) · [Architecture](docs/architecture.md)
+
+### Added
+- The library service (0.3.0), with its own database: folders and their rules, where each record sits, tags, the archive, saved briefs and saved councils. Phase 7.0's folders moved into it with `66-move-folders-to-library.sh`, ids kept.
+- The catalog service (0.3.0), with its own database: the models, prices, makers and data terms read from the gateway; typical answers learned from the council's runs; estimates by scenario; the council's monthly budget, checked before every run.
+- On the brief page: four scenarios (One model, Draft and check, Focused council, Full council with a cross-examination round), each with its price and time; who answers, with a model picker per seat and for the clerk; the estimate (about, at most, time) and what is left of the month's budget; saved councils and a default council.
+- On the record: how the council worked, the points scored for evidence, feasibility and cost to act with the challenge each met, the convener's call on each (accept, reject, edit in their words) and the final decision written from the calls.
+- The account menu under the initials; the keyboard shortcuts on `?`.
+- Exit tests `91-verify-catalog.sh` and `92-verify-scenarios.sh`; the architecture page; ADRs 0022 and 0023.
+
+### Changed
+- Council service 0.7.0: folder rules from the library, prices and budget from the catalog, picked seats and models checked again, scenarios and round 2, scored points, calls and the final decision; the operator's run list carries no text.
+- Council front end 0.5.0; the model gateway chart gains each model's maker and the catalog's key.
+- `89-verify-folders.sh` checks folders and saved councils through the library.
+
+### Fixed
+- Esc closing a dialog no longer also leaves the page.
+
 ## [v0.2.9] - 2026-12-17
 
 Phase 7.0: folders, tags and archive. [Write-up](docs/phases/phase-7-0-folders.md) · [ADR 0021](adr/0021-folders.md)

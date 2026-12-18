@@ -1,0 +1,6 @@
+apiVersion: v2
+name: polyclave-catalog
+description: The catalog service, the models a council can use with their prices, what each provider keeps, typical answers, estimates and the month's budget (apps/catalog). Internal only.
+type: application
+version: 0.3.0
+appVersion: "0.3.0"
