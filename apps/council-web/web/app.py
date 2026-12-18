@@ -472,6 +472,29 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     async def one_run(request: Request, run_id: str):
         return await record_for(need_session(request), run_id)
 
+    # saved councils (Phase 7.1): kept by the library, private to the person
+    @app.get("/api/councils")
+    async def councils(request: Request):
+        return await relay("library", "GET", "/v1/councils", need_session(request))
+
+    @app.post("/api/councils")
+    async def new_council(request: Request):
+        sess = need_session(request)
+        same_site(request)
+        return await relay("library", "POST", "/v1/councils", sess, body=await body_of(request))
+
+    @app.patch("/api/councils/{cid}")
+    async def change_council(request: Request, cid: str):
+        sess = need_session(request)
+        same_site(request)
+        return await relay("library", "PATCH", f"/v1/councils/{an_id(cid)}", sess, body=await body_of(request))
+
+    @app.delete("/api/councils/{cid}")
+    async def remove_council(request: Request, cid: str):
+        sess = need_session(request)
+        same_site(request)
+        return await relay("library", "DELETE", f"/v1/councils/{an_id(cid)}", sess)
+
     @app.put("/api/runs/{run_id}/calls/{n}")
     async def make_call(request: Request, run_id: str, n: int):
         """The person's call on one point of a record they can see; the council allows it only for

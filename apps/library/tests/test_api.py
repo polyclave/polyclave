@@ -20,7 +20,7 @@ pytestmark = pytest.mark.skipif(not DB, reason="set LIBRARY_TEST_DATABASE_URL to
 def client():
     import psycopg
     with psycopg.connect(DB, autocommit=True) as conn:
-        conn.execute("DROP TABLE IF EXISTS drafts, placements, folders CASCADE")
+        conn.execute("DROP TABLE IF EXISTS councils, drafts, placements, folders CASCADE")
     s = library_app.Settings.__new__(library_app.Settings)
     s.api_key, s.database_url = KEY, DB
     with TestClient(library_app.create_app(settings=s)) as c:
@@ -130,3 +130,29 @@ def test_import_from_7_0_keeps_ids_and_runs_once(client):
     lib = client.get("/v1/library", headers=AUTH, params={"user": "web:mars"}).json()
     assert {f["name"]: f["constraints"]["zero_retention"] for f in lib["folders"]} == {"Top": True, "Sub": True}
     assert client.get(f"/v1/placements/{rid}", headers=AUTH, params={"user": "web:ana"}).status_code == 404
+
+
+def test_saved_councils(client):
+    mars, ana = {"user": "web:mars"}, {"user": "web:ana"}
+    full = {"name": "Stablecoin review", "scenario": "full", "seats": [{"role": "Architecture", "model": "m1"},
+            {"role": "Market", "model": "m2"}], "clerk_model": "clerk", "default": True}
+    a = client.post("/v1/councils", headers=AUTH, params=mars, json=full).json()
+    assert a["default"] is True and a["seats"][1] == {"role": "Market", "model": "m2"}
+    b = client.post("/v1/councils", headers=AUTH, params=mars, json={"name": "  Quick   check ", "scenario": "one",
+                                                                      "seats": [{"role": "Answers", "model": "m3"}]}).json()
+    assert b["name"] == "Quick check" and b["default"] is False and b["clerk_model"] is None
+    assert client.post("/v1/councils", headers=AUTH, params=mars, json={**full, "default": False}).status_code == 409   # same name
+    bad = lambda body: client.post("/v1/councils", headers=AUTH, params=mars, json=body).status_code
+    assert bad({**full, "name": "x", "scenario": "panel"}) == 400
+    assert bad({**full, "name": "y", "seats": []}) == 400
+    assert bad({**full, "name": "z", "seats": [{"role": "A", "model": "m"}, {"role": "A", "model": "n"}]}) == 400
+    # private to the person; one default at a time
+    assert client.get("/v1/councils", headers=AUTH, params=ana).json() == {"councils": []}
+    assert client.patch(f"/v1/councils/{b['id']}", headers=AUTH, params=ana, json={"name": "Mine"}).status_code == 404
+    assert client.patch(f"/v1/councils/{b['id']}", headers=AUTH, params=mars, json={"default": True}).json()["default"] is True
+    got = client.get("/v1/councils", headers=AUTH, params=mars).json()["councils"]
+    assert [(c["name"], c["default"]) for c in got] == [("Quick check", True), ("Stablecoin review", False)]
+    assert client.patch(f"/v1/councils/{a['id']}", headers=AUTH, params=mars, json={"name": "Reserve review"}).json()["scenario"] == "full"
+    assert client.delete(f"/v1/councils/{a['id']}", headers=AUTH, params=ana).status_code == 404
+    assert client.delete(f"/v1/councils/{a['id']}", headers=AUTH, params=mars).status_code == 200
+    assert [c["name"] for c in client.get("/v1/councils", headers=AUTH, params=mars).json()["councils"]] == ["Quick check"]

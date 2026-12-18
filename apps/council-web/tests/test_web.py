@@ -212,6 +212,18 @@ def test_folder_calls_carry_the_signed_in_person_and_changes_need_this_site(monk
     # a list: the library's selection, the council's summaries, only records the library places
     listed = client.get("/api/runs?folder=all").json()["runs"]
     assert [r["id"] for r in listed] == ["r-visible"] and listed[0]["folder_path"] == "Unfiled"
+    # saved councils: the library's, for the person in the session
+    n = len(seen["library"])
+    assert client.get("/api/councils").status_code == 200
+    assert client.post("/api/councils", json={"name": "x"}, headers={"origin": PUBLIC}).status_code == 200
+    assert client.patch("/api/councils/11111111-2222-4333-8444-555555555555", json={"default": True},
+                        headers={"origin": PUBLIC}).status_code == 200
+    assert client.delete("/api/councils/11111111-2222-4333-8444-555555555555", headers={"origin": PUBLIC}).status_code == 200
+    assert client.post("/api/councils", json={"name": "x"}).status_code == 403   # another site
+    assert [(m, p, u) for m, p, u in seen["library"][n:]] == [
+        ("GET", "/v1/councils", "web:raj"), ("POST", "/v1/councils", "web:raj"),
+        ("PATCH", "/v1/councils/11111111-2222-4333-8444-555555555555", "web:raj"),
+        ("DELETE", "/v1/councils/11111111-2222-4333-8444-555555555555", "web:raj")]
     # calls on points: only on a record this person can see, named from the session
     rid = "11111111-2222-4333-8444-555555555555"
     r = client.put(f"/api/runs/{rid}/calls/1", json={"state": "accepted", "user": "web:x"}, headers={"origin": PUBLIC})

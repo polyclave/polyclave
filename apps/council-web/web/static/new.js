@@ -190,7 +190,62 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!est && answering().length) { $('est-about').textContent = '—'; $('est-max').textContent = 'no estimate right now'; }
     }, 400);
   };
-  const changed = () => { render(); estimate(); };
+  const changed = () => { applied = applied && same(applied) ? applied : null; render(); drawCouncils(); estimate(); };
+
+  // saved councils (the library's, private to you): apply one, save the current one
+  let saved = [];
+  let applied = null;
+  const current = () => ({ scenario, seats: answering().map((r) => ({ role: r.role, model: r.model })), clerk_model: clerk });
+  const same = (c) => {
+    const x = current();
+    return c.scenario === x.scenario && (c.clerk_model || lib.clerk.model) === x.clerk_model
+      && JSON.stringify(c.seats) === JSON.stringify(x.seats);
+  };
+  const apply = (c) => {
+    scenario = c.scenario;
+    const m = Object.fromEntries(c.seats.map((x) => [x.role, x.model]));
+    if (sets[scenario]) for (const r of sets[scenario]) { if (m[r.role]) r.model = m[r.role]; }
+    else for (const r of rows) { r.on = r.role in m; if (m[r.role]) r.model = m[r.role]; }
+    clerk = c.clerk_model || lib.clerk.model;
+    applied = c;
+    const left = c.seats.filter((x) => !sets[scenario] && !roleAllowed(x.role)).map((x) => x.role);
+    $('saved').hidden = !left.length;
+    $('saved').textContent = left.length ? `${c.name}: ${left.join(' and ')} ${left.length === 1 ? 'is' : 'are'} left out by this folder's rules.` : '';
+    render(); drawCouncils(); estimate();
+  };
+  const drawCouncils = () => {
+    $('mycouncils').replaceChildren(
+      PC.el('span', { class: 'lbl', text: saved.length ? 'Your councils' : 'Save the seats and models you use often:' }),
+      ...saved.map((c) => PC.el('button', { type: 'button', class: 'cchip', 'aria-pressed': String(applied === c || (!applied && same(c))),
+        title: `${({ one: 'One model', draft: 'Draft and check', focused: 'Focused council', full: 'Full council' })[c.scenario]} · ${c.seats.length} seat${c.seats.length === 1 ? '' : 's'}`,
+        onclick: () => apply(c) }, c.name, c.default ? PC.el('span', { class: 'def', text: 'default' }) : null)),
+      PC.el('button', { type: 'button', class: 'cchip add', text: '+ Save this council', onclick: saveDialog }));
+  };
+  const saveDialog = () => {
+    const name = PC.el('input', { type: 'text', maxlength: '60', 'aria-label': 'Name', placeholder: 'For example: Stablecoin review' });
+    const def = PC.el('input', { type: 'checkbox', id: 'cdef' });
+    const e = PC.el('p', { class: 'err', hidden: true });
+    const dlg = PC.el('dialog', { class: 'dlg savedlg', 'aria-label': 'Save this council' },
+      PC.el('h2', { text: 'Save this council' }),
+      PC.el('p', { class: 'sub', text: 'The scenario, the seats and their models and the clerk\'s model, under a name only you see. Folder rules still apply when you use it.' }),
+      PC.el('label', { class: 'label', text: 'Name' }), name,
+      PC.el('label', { class: 'chk' }, def, ' Make it my default: new briefs start with it'),
+      e,
+      PC.el('div', { class: 'dlg-foot' }, PC.el('span'), PC.el('span', { class: 'row' },
+        PC.el('button', { type: 'button', class: 'btn2', text: 'Cancel', onclick: () => dlg.close() }),
+        PC.el('button', { type: 'button', class: 'btn2 solid', text: 'Save', onclick: async () => {
+          try {
+            const c = await PC.send('POST', '/api/councils', { ...current(), name: name.value, default: def.checked });
+            saved = (await PC.api('/api/councils')).councils;
+            applied = saved.find((x) => x.id === c.id) || null;
+            dlg.close(); drawCouncils();
+          } catch (x) { e.hidden = false; e.textContent = x.message; }
+        } }))));
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+    name.focus();
+  };
 
   // the model picker: every model the catalog lists, with its price for this brief
   const picker = async (who, color, current, use, forClerk = false) => {
@@ -284,7 +339,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   } else pick();
   if (!(followUpOf)) applyFolder(); else { const c = cons(); $('zero-note').hidden = !c.zero_retention; }
   crumb();
-  changed();
+  try { saved = (await PC.api('/api/councils')).councils; } catch (e) { saved = []; }
+  document.addEventListener('pc:councils', async () => {
+    try { saved = (await PC.api('/api/councils')).councils; } catch (e) { return; }
+    if (applied) applied = saved.find((c) => c.id === applied.id) || null;
+    drawCouncils();
+  });
+  const dflt = saved.find((c) => c.default);
+  if (dflt && !followUpOf && !draftId) apply(dflt); else changed();
 
   // saved briefs
   const drafts = async () => {

@@ -164,3 +164,41 @@ def folder_settings(body: dict[str, Any], current: dict[str, Any] | None = None)
         out["color"] = body["color"]
     out.setdefault("color", "cobalt")
     return out
+
+
+# ---- saved councils (Phase 7.1): a scenario, its seats and models and the clerk's model, under a
+# name, private to the person who saved it. The models are checked when a brief is convened (the
+# council service and the catalog), not here: a saved council may name a model that has since left.
+SCENARIOS = ("one", "draft", "focused", "full")
+MAX_COUNCILS = 20
+
+
+def clean_council(body: dict, current: dict | None = None) -> dict:
+    """A saved council's name, scenario, seats and clerk, checked; current values where not given."""
+    cur = current or {}
+    out = {}
+    name = body.get("name", cur.get("name"))
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 60:
+        raise Refused(400, "name: 1 to 60 characters")
+    out["name"] = " ".join(name.split())
+    scenario = body.get("scenario", cur.get("scenario"))
+    if scenario not in SCENARIOS:
+        raise Refused(400, "scenario: one, draft, focused or full")
+    out["scenario"] = scenario
+    seats = body.get("seats", cur.get("seats"))
+    if not isinstance(seats, list) or not 1 <= len(seats) <= 20:
+        raise Refused(400, "seats: a list of 1 to 20 {role, model}")
+    clean, roles = [], set()
+    for x in seats:
+        if not isinstance(x, dict) or not isinstance(x.get("role"), str) or not isinstance(x.get("model"), str) \
+                or not x["role"].strip() or not x["model"].strip():
+            raise Refused(400, "seats: a list of {role, model}")
+        role = x["role"].strip()[:40]
+        if role in roles:
+            raise Refused(400, f"seat {role} is listed twice")
+        roles.add(role)
+        clean.append({"role": role, "model": x["model"].strip()[:120]})
+    out["seats"] = clean
+    clerk = body.get("clerk_model", cur.get("clerk_model"))
+    out["clerk_model"] = clerk.strip()[:120] if isinstance(clerk, str) and clerk.strip() else None
+    return out

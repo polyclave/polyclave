@@ -199,6 +199,41 @@ PC.shortcuts = () => {
   dlg.showModal();
 };
 
+// Your saved councils (Phase 7.1): make one the default, rename or delete them. They are kept by
+// the library, private to you; the brief page saves and applies them.
+PC.councilsDialog = async () => {
+  const SC = { one: 'One model', draft: 'Draft and check', focused: 'Focused council', full: 'Full council' };
+  const list = PC.el('div', { class: 'clist' });
+  const e = PC.el('p', { class: 'err', hidden: true });
+  const fail = (x) => { e.hidden = false; e.textContent = x.message; };
+  const draw = async () => {
+    let cs = [];
+    try { cs = (await PC.api('/api/councils')).councils; } catch (x) { fail(x); return; }
+    list.replaceChildren(...(cs.length ? cs.map((c) => {
+      const name = PC.el('input', { type: 'text', maxlength: '60', value: c.name, 'aria-label': 'Name of ' + c.name });
+      return PC.el('div', { class: 'crow' },
+        PC.el('span', { class: 'cinfo' }, name, PC.el('span', { class: 'mute', text: `${SC[c.scenario]} · ${c.seats.map((x) => x.model).join(', ')}` })),
+        PC.el('span', { class: 'row' },
+          PC.el('button', { type: 'button', class: 'btn2' + (c.default ? ' solid' : ''), text: c.default ? 'Default' : 'Make default',
+            onclick: async () => { try { await PC.send('PATCH', '/api/councils/' + c.id, { default: !c.default }); draw(); } catch (x) { fail(x); } } }),
+          PC.el('button', { type: 'button', class: 'btn2', text: 'Rename',
+            onclick: async () => { try { await PC.send('PATCH', '/api/councils/' + c.id, { name: name.value }); draw(); } catch (x) { fail(x); } } }),
+          PC.el('button', { type: 'button', class: 'btn2', text: 'Delete', 'aria-label': 'Delete ' + c.name,
+            onclick: async () => { try { await PC.send('DELETE', '/api/councils/' + c.id); draw(); } catch (x) { fail(x); } } })));
+    }) : [PC.el('p', { class: 'mute', text: 'None yet. On a new brief, pick how the council works and its models, then "+ Save this council".' })]));
+  };
+  const dlg = PC.el('dialog', { class: 'dlg councilsdlg', 'aria-label': 'Your saved councils' },
+    PC.el('h2', { text: 'Your saved councils' }),
+    PC.el('p', { class: 'sub', text: 'Only you see them. Your default council is where every new brief starts.' }),
+    list, e,
+    PC.el('div', { class: 'dlg-foot' }, PC.el('span'), PC.el('button', { type: 'button', class: 'btn', text: 'Close', onclick: () => dlg.close() })));
+  // the brief page shows the councils too: tell it they may have changed
+  dlg.addEventListener('close', () => { dlg.remove(); document.dispatchEvent(new CustomEvent('pc:councils')); });
+  document.body.append(dlg);
+  await draw();
+  dlg.showModal();
+};
+
 // The account menu under the initials (Phase 7.1): who is signed in and how, their decisions,
 // this month's cost and folders, when the session ends, their account page, shortcuts, sign-out.
 PC.accountMenu = async (menu, me) => {
@@ -217,20 +252,23 @@ PC.accountMenu = async (menu, me) => {
       me.admin ? PC.el('span', { class: 'adm', text: 'Platform administrator' }) : null,
       me.passkey ? PC.el('span', { text: 'Signed in with a passkey' }) : null),
     nums,
+    PC.el('div', { class: 'line' }, PC.el('span', { text: 'Your default council' }), PC.el('b', { id: 'acct-default', text: '…' })),
     PC.el('div', { class: 'line' }, PC.el('span', { text: 'Session ends' }),
       PC.el('b', { text: `${ends.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })} (${me.session_hours} hours from sign-in)` })),
     PC.el('a', { href: me.account_url, target: '_blank', rel: 'noopener' }, 'Account and passkeys', PC.el('span', { 'aria-hidden': 'true', text: '↗' })),
-    PC.el('button', { type: 'button', class: 'lnk', onclick: () => PC.shortcuts() }, 'Keyboard shortcuts', PC.el('kbd', { text: '?' })),
+    PC.el('button', { type: 'button', class: 'lnk', onclick: () => { menu.hidden = true; PC.councilsDialog(); } }, 'Your saved councils', PC.el('kbd', { id: 'acct-councils', text: '…' })),
+    PC.el('button', { type: 'button', class: 'lnk', onclick: () => { menu.hidden = true; PC.shortcuts(); } }, 'Keyboard shortcuts', PC.el('kbd', { text: '?' })),
     PC.el('a', { class: 'out', href: '/logout', text: 'Sign out' }));
-  let loaded = false;
   return async () => {
-    if (loaded) return;
-    loaded = true;
-    const [lib, budget] = await Promise.all([PC.api('/api/library').catch(() => null), PC.api('/api/budget').catch(() => null)]);
+    const [lib, budget, cs] = await Promise.all([PC.api('/api/library').catch(() => null), PC.api('/api/budget').catch(() => null),
+      PC.api('/api/councils').catch(() => null)]);
     const put = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
     put('acct-records', lib && lib.yours ? String(lib.yours.records) : '—');
     put('acct-folders', lib && lib.yours ? String(lib.yours.folders) : '—');
     put('acct-month', budget && budget.you_usd !== undefined ? '$' + Number(budget.you_usd).toFixed(2) : '—');
+    const d = cs && cs.councils.find((c) => c.default);
+    put('acct-default', d ? d.name : 'none');
+    put('acct-councils', cs ? String(cs.councils.length) : '—');
   };
 };
 

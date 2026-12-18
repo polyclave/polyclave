@@ -20,8 +20,8 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from .rules import (FOLDER_COLORS, MAX_DEPTH, Refused, can_file, can_see, chain, clean_tags, confidential_owner,
-                    constraints, everyone_sees, folder_settings, ids_of, is_archived, merge_tags)
+from .rules import (FOLDER_COLORS, MAX_COUNCILS, MAX_DEPTH, Refused, can_file, can_see, chain, clean_council,
+                    clean_tags, confidential_owner, constraints, everyone_sees, folder_settings, ids_of, is_archived, merge_tags)
 
 log = logging.getLogger("library")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -67,6 +67,20 @@ CREATE TABLE IF NOT EXISTS drafts (
   updated_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS drafts_owner ON drafts (owner, folder_id);
+-- saved councils (Phase 7.1): a scenario, seats and models under a name; one may be the default
+CREATE TABLE IF NOT EXISTS councils (
+  id           uuid PRIMARY KEY,
+  owner        text NOT NULL,
+  name         text NOT NULL,
+  scenario     text NOT NULL,
+  seats        jsonb NOT NULL,
+  clerk_model  text,
+  is_default   boolean NOT NULL DEFAULT false,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  updated_at   timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (owner, name)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS councils_one_default ON councils (owner) WHERE is_default;
 """
 
 
@@ -490,6 +504,66 @@ class Library:
             raise Refused(404, "no such draft")
 
 
+# ---- saved councils, private to the person who saved them (Phase 7.1)
+
+def _council(r: tuple) -> dict[str, Any]:
+    return {"id": str(r[0]), "name": r[1], "scenario": r[2], "seats": r[3], "clerk_model": r[4], "default": r[5],
+            "updated_at": r[6].isoformat()}
+
+
+async def list_councils(store: Store, user: str) -> list[dict[str, Any]]:
+    async with await store.conn() as c:
+        cur = await c.execute("SELECT id, name, scenario, seats, clerk_model, is_default, updated_at FROM councils"
+                              " WHERE owner=%s ORDER BY is_default DESC, lower(name)", (user,))
+        return [_council(r) for r in await cur.fetchall()]
+
+
+async def save_council(store: Store, user: str, body: dict[str, Any], cid: str | None = None) -> dict[str, Any]:
+    from psycopg import errors
+    from psycopg.types.json import Jsonb
+    async with await store.conn() as c:
+        current = None
+        if cid:
+            cid = _uuid(cid, "council")
+            cur = await c.execute("SELECT name, scenario, seats, clerk_model FROM councils WHERE id=%s AND owner=%s", (cid, user))
+            row = await cur.fetchone()
+            if not row:
+                raise Refused(404, "no such council")
+            current = {"name": row[0], "scenario": row[1], "seats": row[2], "clerk_model": row[3]}
+        else:
+            cur = await c.execute("SELECT count(*) FROM councils WHERE owner=%s", (user,))
+            if (await cur.fetchone())[0] >= MAX_COUNCILS:
+                raise Refused(409, f"you can keep up to {MAX_COUNCILS} saved councils; delete one first")
+        v = clean_council(body, current)
+        make_default = body.get("default")
+        try:
+            if make_default is True:
+                await c.execute("UPDATE councils SET is_default=false WHERE owner=%s AND is_default", (user,))
+            if cid:
+                await c.execute("UPDATE councils SET name=%s, scenario=%s, seats=%s, clerk_model=%s, updated_at=now()"
+                                + (", is_default=%s" if isinstance(make_default, bool) else "") + " WHERE id=%s AND owner=%s",
+                                (v["name"], v["scenario"], Jsonb(v["seats"]), v["clerk_model"],
+                                 *([make_default] if isinstance(make_default, bool) else []), cid, user))
+            else:
+                cid = str(uuid.uuid4())
+                await c.execute("INSERT INTO councils (id, owner, name, scenario, seats, clerk_model, is_default)"
+                                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                                (cid, user, v["name"], v["scenario"], Jsonb(v["seats"]), v["clerk_model"], make_default is True))
+            await c.commit()
+        except errors.UniqueViolation:
+            raise Refused(409, "you already have a council with that name")
+    return next(x for x in await list_councils(store, user) if x["id"] == cid)
+
+
+async def delete_council(store: Store, user: str, cid: str) -> None:
+    cid = _uuid(cid, "council")
+    async with await store.conn() as c:
+        cur = await c.execute("DELETE FROM councils WHERE id=%s AND owner=%s", (cid, user))
+        await c.commit()
+    if cur.rowcount != 1:
+        raise Refused(404, "no such council")
+
+
 def create_app(settings: Settings | None = None, store: Store | None = None) -> FastAPI:
     state: dict[str, Any] = {}
 
@@ -619,6 +693,29 @@ def create_app(settings: Settings | None = None, store: Store | None = None) -> 
         authorize(request)
         await lib().delete_draft(need(user), did)
         return {"deleted": did}
+
+    @app.get("/v1/councils")
+    async def councils(request: Request, user: str | None = None):
+        """The person's saved councils, the default first."""
+        authorize(request)
+        return {"councils": await list_councils(lib().store, need(user))}
+
+    @app.post("/v1/councils")
+    async def new_council(request: Request, user: str | None = None):
+        authorize(request)
+        return await save_council(lib().store, need(user), await obj(request))
+
+    @app.patch("/v1/councils/{cid}")
+    async def change_council(request: Request, cid: str, user: str | None = None):
+        """Rename, change what it holds, or make it (or stop it being) the default."""
+        authorize(request)
+        return await save_council(lib().store, need(user), await obj(request), cid)
+
+    @app.delete("/v1/councils/{cid}")
+    async def remove_council(request: Request, cid: str, user: str | None = None):
+        authorize(request)
+        await delete_council(lib().store, need(user), cid)
+        return {"deleted": cid}
 
     return app
 

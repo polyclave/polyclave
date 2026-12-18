@@ -38,10 +38,11 @@ The deployment is `platform/charts/library`; its secret `library-env` (key and d
 | `PATCH /v1/placements` | front end | Several records at once: `folder_id` (move; `null` for Unfiled), `add_tags`, `remove_tags`, `archived` |
 | `POST /v1/placements` | council | File new records (one or a list); a record already filed keeps its place |
 | `GET/POST /v1/drafts`, `DELETE /v1/drafts/{id}` | front end | Saved briefs |
+| `GET/POST /v1/councils`, `PATCH/DELETE /v1/councils/{id}` | front end | Saved councils (Phase 7.1): a name, a scenario, its seats and models, the clerk's model; private to the person, up to 20, names unique per person; `default: true` makes one the default (only one at a time) |
 | `POST /v1/import` | `66-move-folders-to-library.sh` | The one-time move of Phase 7.0's data from the council database; keeps ids; safe to run again |
 | `/healthz`, `/readyz` | Kubernetes | Alive; database reachable |
 
-Tables, made on start if missing: `folders`, `placements`, `drafts`.
+Tables, made on start if missing: `folders`, `placements`, `drafts`, `councils`.
 
 ## Privacy
 

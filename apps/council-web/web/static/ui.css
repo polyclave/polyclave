@@ -523,6 +523,24 @@ h2.mo{margin:30px 0 12px;font:500 13px var(--mono);color:var(--mute)}
 .cmodels div{display:grid;grid-template-columns:10px 1fr auto;gap:10px;align-items:center;font-size:14px}
 .cmodels .mono{font-size:12px;color:var(--mute)}
 .r2wait{color:#9ba3b8}
+/* Phase 7.1: saved councils (brief page chips, save dialog, the account menu's list) */
+.mycouncils{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:-4px 0 10px}
+.mycouncils .lbl{font-size:13px;color:var(--mute);margin-right:4px}
+.cchip{height:32px;padding:0 12px;border-radius:999px;border:1px solid #2c3550;background:none;color:var(--ink);font:13px var(--sans);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.cchip[aria-pressed="true"]{background:#1a2033;border-color:#6aa8ff}
+.cchip .def{font-size:11px;color:#7fb2ff}
+.cchip.add{border-style:dashed;border-color:#3a4257;color:var(--mute)}
+.savedlg input[type=text],.councilsdlg input[type=text]{width:100%;box-sizing:border-box;height:44px;margin-top:6px;border:1px solid #c9cfdf;border-radius:10px;padding:0 12px;font:15px var(--sans);color:#10131c}
+.savedlg .chk{display:flex;gap:8px;align-items:center;margin-top:16px;font-size:14px}
+.savedlg .row,.councilsdlg .row{display:flex;gap:8px;flex-wrap:wrap}
+.savedlg .btn2,.councilsdlg .btn2{--fi:#10131c;--fc:#fff;border-color:#dde1ea;height:40px}
+.councilsdlg{width:640px}
+.clist{display:flex;flex-direction:column;gap:10px;margin-top:16px}
+.crow{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;border:1px solid #eef0f6;border-radius:14px;padding:12px}
+.cinfo{flex:1 1 240px;min-width:0;display:flex;flex-direction:column;gap:4px}
+.cinfo input{margin-top:0}
+.councilsdlg .mute,.savedlg .mute{font-size:12px;color:#566074;overflow-wrap:anywhere}
+.keysdlg,.mpick,.savedlg,.councilsdlg{--ink:#10131c;--mute:#566074;--line:#dde1ea;--soft:#eef0f6;color:#10131c}
 /* dialogs on the dark pages are light: their own colors */
 .keysdlg,.mpick{--ink:#10131c;--mute:#566074;--line:#dde1ea;--soft:#eef0f6;color:#10131c}
 @media (max-width:1100px){.scards{grid-template-columns:repeat(2,minmax(0,1fr))}}

@@ -11,7 +11,7 @@
 #   convened in a folder that allows one zero-retention seat reaches that seat only, the record
 #   keeps the rules applied, and the council files the record in the library
 # - Records can be tagged, moved between folders, archived and restored; nothing is deleted
-# - Saved briefs (drafts) belong to their author
+# - Saved briefs (drafts) and saved councils belong to their author
 # - The test runs from inside the front end's pod, with the keys it already holds
 # - The new front-end pages and API need a session
 # One council run costs about $0.01. Prints counts only: no brief, no answer, no keys.
@@ -132,6 +132,14 @@ try:
                      and call("library", "GET", "/v1/drafts", OTHER)[1]["drafts"] == []
                      and call("library", "DELETE", f"/v1/drafts/{d['id']}", OTHER)[0] == 404
                      and call("library", "DELETE", f"/v1/drafts/{d['id']}", OWNER)[0] == 200)
+    # saved councils (Phase 7.1): private to the person; one default
+    st, sc = call("library", "POST", "/v1/councils", OWNER, {"name": f"Exit test {stamp}", "scenario": "one",
+                                                             "seats": [{"role": "Answers", "model": "any"}], "default": False})
+    mine = [x["id"] for x in call("library", "GET", "/v1/councils", OWNER)[1]["councils"]]
+    res["councils"] = (st == 200 and sc["id"] in mine
+                       and sc["id"] not in [x["id"] for x in call("library", "GET", "/v1/councils", OTHER)[1]["councils"]]
+                       and call("library", "DELETE", f"/v1/councils/{sc['id']}", OTHER)[0] == 404
+                       and call("library", "DELETE", f"/v1/councils/{sc['id']}", OWNER)[0] == 200)
     # tidy up: archive the test record and folders (nothing is deleted)
     call("library", "PATCH", "/v1/placements", OWNER, {"ids": [rid], "archived": True})
     res["tidy"] = call("library", "PATCH", f"/v1/folders/{top}", OWNER, {"archived": True})[0] == 200
@@ -170,6 +178,7 @@ checks = [
     ("archive", "archiving a record (it moves to the archive)"),
     ("restore", "restoring it"),
     ("summaries", "the council gives the summaries for the library's list"),
+    ("councils", "saved councils belong to the person who saved them"),
     ("drafts", "saved briefs belong to their author"),
     ("tidy", "the test record and folders archived (nothing deleted)"),
 ]

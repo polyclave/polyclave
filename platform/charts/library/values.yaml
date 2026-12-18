@@ -6,7 +6,7 @@ cloud: do
 domain: polyclave.com
 
 # Built from apps/library by .github/workflows/library-image.yml; the tag is apps/library/VERSION.
-image: ghcr.io/polyclave/library:0.2.0
+image: ghcr.io/polyclave/library:0.3.0
 
 # Secrets come from library-env (scripts/do/61-write-secrets.sh): LIBRARY_API_KEY (what the
 # council service and the front end present) and DATABASE_URL (the library database, private

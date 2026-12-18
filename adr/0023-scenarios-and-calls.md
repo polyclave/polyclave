@@ -16,6 +16,7 @@ Until Phase 7.1 every brief went to the whole council at once, and the record en
 - **The person's call:** on the record, the person who convened it accepts, rejects or edits each point; nobody else can. The calls are kept with the record in the council's database; the council's answers never change.
 - **The final decision** is written from the calls, without a model: the accepted and edited points, in the person's words, and what was rejected. It can be written again after changing a call.
 - **Folder rules still hold.** One model and Draft and check have their own seats, not council roles, so a folder's roles do not limit them; its zero-retention rule does (each model must keep nothing). A full council needs every seat the folder allows.
+- **Saved councils:** a scenario, its seats and models and the clerk's model can be saved under a name, kept by the library service, private to the person (up to 20). One can be the default: every new brief starts with it. The models are checked when a brief is convened, not when it is saved, so a saved council that names a model since removed is refused then, with the reason.
 - **Estimates know the scenarios** (the catalog): the check reads the draft and starts after it; round 2 reads every answer and comes after round 1.
 
 ## Consequences
