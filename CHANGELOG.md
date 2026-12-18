@@ -2,6 +2,22 @@
 
 Every release of the Polyclave platform, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases are numbered as in [`docs/phases/`](docs/phases/README.md): each phase of v0.2 is one release. Each entry links the phase write-up, which has the details, the decisions and the evidence. Author: Raj Mars Marni.
 
+## [v0.2.11] - 2026-12-18
+
+Phase 7.2: the compact workbench. [Write-up](docs/phases/phase-7-2-compact.md) · [ADR 0024](adr/0024-each-persons-look.md)
+
+### Added
+- Each person's look: a density (compact, the new default, or comfortable, the earlier look) and a theme (light, the default, dark, or system), chosen in the account menu and kept by the library service (0.4.0, table `preferences`). Every signed-in page opens in the person's look, written on the page by the server.
+- Compact layouts: the records list with the folders down the left and a preview pane (`J`, `K`, `Enter`); the record with its points as a table and estimated against actual cost and time; the brief page with the council drawn in the middle; the live session with a panel per seat, a progress line and an events log.
+- Exit test `93-verify-look.sh`; ADR 0024.
+
+### Changed
+- Council front end 0.8.0: every color in the stylesheets is a variable, set for the four looks in `look.css`; the brief page and the live session follow the theme instead of always being dark; phones always get the comfortable layout.
+- Council service 0.8.0: each record's summary says its scenario, its number of points and the person's calls so far (counts only).
+
+### Fixed
+- A scenario card's title row no longer takes the page header's style.
+
 ## [v0.2.10] - 2026-12-18
 
 Phase 7.1: service boundaries, model choice and scenarios. [Write-up](docs/phases/phase-7-1-scenarios.md) · [ADR 0022](adr/0022-service-boundaries.md) · [ADR 0023](adr/0023-scenarios-and-calls.md) · [Architecture](docs/architecture.md)

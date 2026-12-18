@@ -14,5 +14,6 @@ One write-up per phase of the v0.2 platform, added when the phase passes its exi
 | 6.3 | v0.2.8 | [Every address behaves well](phase-6-3-fine-tuning.md) |
 | 7.0 | v0.2.9 | [Folders, tags and archive](phase-7-0-folders.md) |
 | 7.1 | v0.2.10 | [Service boundaries, model choice and scenarios](phase-7-1-scenarios.md) |
+| 7.2 | v0.2.11 | [The compact workbench](phase-7-2-compact.md) |
 
 How to deploy each phase yourself: [`docs/deploy-do.md`](../deploy-do.md).

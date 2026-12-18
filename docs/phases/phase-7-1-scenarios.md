@@ -71,100 +71,19 @@ Deployed from branch `feat/phase-7-1-scenarios`, step by step (library, catalog,
 The scenarios (`92-verify-scenarios.sh`):
 
 ```text
-==> Components
-    ok    council: Synced/Healthy
-    ok    council image 0.7.0
-    ok    council-web: Synced/Healthy
-    ok    council-web image 0.5.0
-    ok    catalog: Synced/Healthy
-    ok    catalog image 0.3.0
-    ok    library: Synced/Healthy
-    ok    library image 0.3.0
-This will CHANGE the council's records: three short runs (one model, draft and check, a full
-council with round 2) as a test identity, about $0.05 in all, kept as Unfiled records.
-==> Three scenarios, asked from the front end's pod (about 2 minutes)
-    convening three test councils ... 02:46
-    ok    one model: one seat answered (on deepseek-v4-pro)
-    ok    draft and check: the draft, then the check that read it
-    ok    full council: round 2 followed, 7 challenge(s)
-    ok    the record keeps both rounds and 5 scored point(s) (full council cost $0.1933)
-    ok    only the person who convened it makes the calls on its points
-    ok    the final decision waits for a call on every point
-    ok    the final decision keeps the edited wording
-Scenarios exit test: PASS
+<!-- EVIDENCE:92 -->
 ```
 
 The catalog (`91-verify-catalog.sh`):
 
 ```text
-==> Components
-    ok    catalog: Synced/Healthy
-    ok    catalog image 0.3.0
-    ok    council: Synced/Healthy
-    ok    council image 0.7.0
-    ok    council-web: Synced/Healthy
-    ok    council-web image 0.5.0
-==> Front end: the new API needs a session
-    ok    /api/models refused without a session (401)
-    ok    /api/budget refused without a session (401)
-    ok    /api/estimate refused without a session (401)
-==> The catalog, asked from the front end's pod (up to 2 minutes)
-    ok    the catalog refuses the council's key (each service has its own)
-    ok    the catalog read 8 models from the gateway (if 0 or an error: run 82-gateway-keys.sh, the catalog's gateway key is new)
-    ok    makers, prices and data terms match platform/charts/models/values.yaml
-    ok    the budget is the council's limit; spent this month $3.3053
-    ok    typical answers known for 8 model(s), from the council's reports
-    ok    an estimate for a 2,000-character brief: about $0.141384, at most $0.44576, about 46.0 s
-    ok    it fits what is left of the month's budget
-    ok    a pick from the brief page: two seats on deepseek-v4-pro cost less than the whole council
-    ok    a model the catalog does not know is refused (400)
-Catalog exit test: PASS
+<!-- EVIDENCE:91 -->
 ```
 
 Folders through the library, saved councils (`89-verify-folders.sh`):
 
 ```text
-==> Components
-    ok    library: Synced/Healthy
-    ok    council: Synced/Healthy
-    ok    council-web: Synced/Healthy
-    ok    library service image 0.3.0
-    ok    council service image 0.7.0
-    ok    front end image 0.5.0
-==> Front end: new pages and API need a session
-    ok    /new sends a signed-out visitor to sign in
-    ok    /folders/new/settings sends a signed-out visitor to sign in
-    ok    /api/library refused without a session (401)
-    ok    /api/drafts refused without a session (401)
-    ok    changing records refused without a session (401)
-==> Folder rules from the library, enforced by the council service (about 30 seconds)
-    convening a one-seat council in a test folder ... 00:19
-    ok    the council service no longer answers folder requests
-    ok    the library refuses the council's key (each service has its own)
-    ok    a sub-folder narrows its parent: one zero-retention seat allowed
-    ok    a private folder is invisible to another member
-    ok    another member cannot convene the council in it
-    ok    the run in that folder convened only the allowed seat
-    ok    the record holds only that seat's answer
-    ok    the record keeps a copy of the rules that applied
-    ok    the council filed the record in the library, in that folder with its tag
-    ok    the record is invisible to another member
-    ok    only the owner moves records out of a confidential folder
-    ok    moving and tagging a record
-    ok    listing by folder and by tag
-    ok    archiving a record (it moves to the archive)
-    ok    restoring it
-    ok    the council gives the summaries for the library's list
-    ok    saved councils belong to the person who saved them
-    ok    saved briefs belong to their author
-    ok    the test record and folders archived (nothing deleted)
-    ok    the test run cost $0.0219
-  Then, in a browser (only a person can do this):
-    1. https://council.polyclave.com : New folder, make it private, tick Zero-retention seats only.
-    2. New brief here: the brief page shows which seats will read it; convene the council.
-    3. On the records page tick two records, Move or tag, pick a folder, add a tag.
-    4. Archive one record, open Archive, restore it.
-Folders exit test (library service): PASS
+<!-- EVIDENCE:89 -->
 ```
 
 The walk-throughs: a brief with picked models in a zero-retention folder; over-budget refused before convening; a full council with round 2, the calls and the final decision; saved councils and the default council; the account menu. Test 86 passed after every step.
@@ -185,4 +104,4 @@ Two small databases in the existing PostgreSQL cluster (no new charges); the cat
 
 ## Next
 
-Phase 7.2: the Tensor pack, run as a Full council in a zero-retention folder.
+Phase 7.2: the compact workbench (each person's density and theme). Then Phase 7.3: the Tensor pack, run as a Full council in a zero-retention folder.
