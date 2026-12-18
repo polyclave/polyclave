@@ -9,6 +9,8 @@
 <link rel="stylesheet" href="__THEME__/polyclave.css">
 <link rel="stylesheet" href="/static/app.css">
 <link rel="stylesheet" href="/static/ui.css">
+<link rel="stylesheet" href="/static/look.css">
+<script src="/static/theme.js"></script>
 <title>Folder · Polyclave</title>
 <script src="/static/app.js" defer></script>
 <script src="/static/library.js" defer></script>
@@ -37,6 +39,15 @@
     <nav class="crumbs" aria-label="Breadcrumb" id="crumbs"></nav>
     <span class="hint"><kbd>Esc</kbd> back</span>
   </div>
+  <div class="fbody">
+  <nav class="rail only-compact" id="rail" aria-label="Folders"></nav>
+  <div class="fmain">
+  <div class="chead only-compact">
+    <h1 id="ctitle">Loading…</h1>
+    <span class="ccount" id="ccount"></span>
+    <span class="cbadges" id="cbadges"></span>
+    <span class="cacts"><a class="btn3" id="csettings" href="/" hidden>Settings</a><a class="btn3 solid" id="cbrief" href="/new">New brief here <kbd>N</kbd></a></span>
+  </div>
   <section class="fhero" id="hero">
     <span class="tab" id="tab"></span>
     <div class="main">
@@ -63,8 +74,12 @@
   </div>
   <div id="archived-folders" class="archived-folders"></div>
   <div id="groups" aria-live="polite"><div class="empty2">Loading records…</div></div>
+  <p class="keyline only-compact" id="keyline"><span class="lg acc">accepted</span><span class="lg ed">edited</span><span class="lg rej">rejected</span><span class="lg open">open</span><span class="k"><kbd>J</kbd> <kbd>K</kbd> move · <kbd>Enter</kbd> open</span></p>
   <button type="button" class="more2" id="more" hidden>Show more</button>
   <div class="below" id="below"></div>
+  </div>
+  <aside class="preview only-compact" id="preview" aria-label="Preview" aria-live="polite"></aside>
+  </div>
   <div class="selbar2" id="selbar" role="toolbar" hidden>
     <span id="sel-count"></span>
     <button type="button" id="sel-move">Move or tag</button>

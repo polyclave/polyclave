@@ -194,7 +194,8 @@ class Records:
                 "SELECT id, created_at, status, jsonb_array_length(seats),"
                 " (SELECT count(*) FROM jsonb_array_elements(seats) s WHERE s->>'ok' = 'true'),"
                 " cost_usd, duration_ms, user_ref, clerk->'structure', brief,"
-                " (SELECT jsonb_object_agg(s->>'role', s->>'model') FROM jsonb_array_elements(seats) s)"
+                " (SELECT jsonb_object_agg(s->>'role', s->>'model') FROM jsonb_array_elements(seats) s),"
+                " scenario, coalesce(jsonb_array_length(clerk->'structure'->'points'), 0), calls, final IS NOT NULL"
                 " FROM council_runs WHERE " + " AND ".join(where) + " ORDER BY created_at DESC LIMIT %s OFFSET %s",
                 (*args, limit + 1, offset))
             rows = await cur.fetchall()
@@ -205,6 +206,12 @@ class Records:
             # which seat each colored bar is, for the label shown on hover
             d["lean_seats"] = [{"role": role, "model": models.get(role), "lean": lean}
                                for role, lean in zip(d.pop("lean_roles"), d["leans"])]
+            # Phase 7.2: how the council worked and how far the person's calls have got (counts only)
+            calls = r[13] if isinstance(r[13], dict) else {}
+            tally = {k: sum(1 for c in calls.values() if isinstance(c, dict) and c.get("state") == k)
+                     for k in ("accepted", "edited", "rejected")}
+            d.update({"scenario": r[11], "points": int(r[12] or 0), "calls": tally,
+                      "open_calls": max(0, int(r[12] or 0) - sum(tally.values())), "final": bool(r[14])})
             out.append(d)
         return out, len(rows) > limit
 

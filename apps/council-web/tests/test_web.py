@@ -82,6 +82,12 @@ def make(monkeypatch, roles=("workspace-user",)):
                 return httpx.Response(200, json={"folder_id": "f-1", "path": "Tensor", "tags": ["t"], "archived": False})
             if req.url.path.startswith("/v1/placements/") and req.method == "GET":
                 return httpx.Response(404, json={"detail": "no such record"})
+            if req.url.path == "/v1/preferences":
+                if seen.get("look_down"):
+                    return httpx.Response(503, json={"detail": "down"})
+                if req.method == "PUT":
+                    return httpx.Response(200, json={**seen.get("look", {}), **json.loads(req.content), "saved": True})
+                return httpx.Response(200, json=seen.get("look", {"density": "compact", "theme": "light", "saved": False}))
             if req.url.path == "/v1/selection":
                 return httpx.Response(200, json={"ids": ["r-visible", "r-gone"]})
             if req.url.path == "/v1/placements/lookup":
@@ -270,3 +276,31 @@ def test_unknown_pages_get_the_polyclave_not_found_page(monkeypatch):
     assert 'href="https://app.example.com/"' in r.text and "frame-ancestors 'none'" in r.headers["content-security-policy"]
     api = client.get("/api/no-such-thing")
     assert api.status_code == 404 and api.headers["content-type"].startswith("application/json")
+
+
+def test_pages_open_in_the_persons_look(monkeypatch):
+    client, seen = make(monkeypatch)
+    sign_in(client, seen)
+    page = client.get("/")
+    assert '<html lang="en" data-density="compact" data-theme="light">' in page.text          # the defaults
+    assert "/static/look.css" in page.text and "/static/theme.js" in page.text
+    seen["look"] = {"density": "comfortable", "theme": "dark", "saved": True}
+    for path in ("/", "/new", "/run", "/records/abc", "/folders/all"):
+        assert '<html lang="en" data-density="comfortable" data-theme="dark" class="is-dark">' in client.get(path).text, path
+    seen["look"] = {"density": "huge", "theme": "<script>", "saved": True}                        # never echoed
+    t = client.get("/").text
+    assert 'data-density="compact" data-theme="light">' in t and "<script>\"" not in t
+    seen["look_down"] = True                                                                     # the page still opens
+    r = client.get("/new")
+    assert r.status_code == 200 and 'data-density="compact" data-theme="light">' in r.text
+    assert 'data-theme' not in client.get("/signed-out").text                                    # public pages keep their own look
+
+
+def test_the_look_is_saved_for_the_signed_in_person_from_this_site(monkeypatch):
+    client, seen = make(monkeypatch)
+    sign_in(client, seen)
+    assert client.put("/api/preferences", json={"theme": "system"}).status_code == 403          # no Origin
+    r = client.put("/api/preferences", json={"theme": "system"}, headers={"Origin": PUBLIC})
+    assert r.status_code == 200 and r.json()["theme"] == "system"
+    assert client.get("/api/preferences").json()["density"] == "compact"
+    assert ("PUT", "/v1/preferences", "web:raj") in seen["library"]

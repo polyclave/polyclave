@@ -2,6 +2,9 @@
 // its answer; the clerk's summary and verdict follow. The run streams from /api/runs.
 // Scenarios (Phase 7.1): in Draft and check the check waits for the draft; in a full council
 // round 2 follows, where each seat challenges one claim (shown under its answer).
+// Compact (Phase 7.2): the seats as panels in a grid, each with a few lines of its answer, its
+// cost and time; how far the run got as a thin line; an events log; cost and time against the
+// estimate. The same page, laid out by look.css; comfortable keeps the arc.
 'use strict';
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -19,8 +22,38 @@ document.addEventListener('DOMContentLoaded', () => {
   let cost = 0;
   let recordId = null;
   const started = Date.now();
+  let estimate = null;
+  const elapsed = () => (Date.now() - started) / 1000;
+  const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+  // the events log (compact): what happened, when
+  const event = (text) => {
+    $('events').append(PC.el('li', {}, PC.el('span', { class: 't', text: mmss(elapsed()) }), PC.el('span', { text })));
+    $('events').lastElementChild.scrollIntoView({ block: 'nearest' });
+  };
+  // how far the run got (compact): answers, cross-examination, summary, your call
+  const STEPS = { answers: 'answers', round2: 'cross-examination', summary: 'summary', call: 'your call' };
+  const step = (id, state) => {
+    const li = $('steps').querySelector(`[data-step="${id}"]`);
+    if (li) li.className = state;
+  };
+  // cost and time against the estimate (compact)
+  const runBars = () => {
+    if (!estimate) return;
+    const bar = (k, got, est, txt, estTxt, cls) => {
+      const fill = PC.el('span', { class: 'efill ' + cls });
+      fill.style.setProperty('--w', Math.min(100, (100 * got) / (est || 1)).toFixed(1) + '%');
+      return PC.el('div', { class: 'erow' }, PC.el('span', { class: 'row' }, PC.el('span', { text: k }),
+        PC.el('span', {}, txt, PC.el('span', { class: 'of', text: ' / est ' + estTxt }))), PC.el('span', { class: 'ebar' }, fill));
+    };
+    $('estrun').hidden = false;
+    $('estrun').replaceChildren(
+      bar('cost so far', cost, estimate.about_usd, PC.money(cost), PC.money(estimate.about_usd), 'cost'),
+      bar('time', elapsed(), estimate.seconds, mmss(elapsed()), mmss(estimate.seconds), 'time'));
+  };
+  const plain = (t) => String(t || '').replace(/[#*_`>|]/g, '').replace(/\s+/g, ' ').trim();
   const tick = setInterval(() => {
-    $('clock').textContent = `IN SESSION · ${Math.round((Date.now() - started) / 1000)} s · ${PC.money(cost)} so far`;
+    $('clock').textContent = `IN SESSION · ${Math.round(elapsed())} s · ${PC.money(cost)} so far`;
+    runBars();
   }, 1000);
 
   const tally = () => {
@@ -59,11 +92,15 @@ document.addEventListener('DOMContentLoaded', () => {
       const el = PC.el('button', { type: 'button', class: 'seat thinking', 'aria-pressed': 'false', onclick: () => show(info.role) },
         PC.el('span', { class: 'name' }, PC.el('span', { class: 'dot' }), info.role),
         PC.el('span', { class: 'model', text: info.model }),
-        PC.el('span', { class: 'status', text: info.after ? `waits for ${info.after}` : 'thinking' }));
+        PC.el('span', { class: 'status', text: info.after ? `waits for ${info.after}` : 'thinking' }),
+        PC.el('span', { class: 'ex', text: info.after ? `Starts when ${info.after} has answered.` : 'Thinking…' }),
+        PC.el('span', { class: 'sbar' }, PC.el('i')),
+        PC.el('span', { class: 'm2' }, PC.el('span', { class: 'c', text: '$0.000' }), PC.el('span', { class: 't', text: '–' })));
       el.querySelector('.dot').style.background = info.color;
       el.style.left = (50 - 37 * Math.cos(a)) + '%';
       el.style.top = (262 - 222 * Math.sin(a)) + 'px';
       chamber.append(el);
+      el.querySelector('.sbar i').style.setProperty('--sc', info.color || '#8B9BB4');
       seats.set(info.role, { info, el, result: null });
       $('strip').append(PC.el('span', { 'data-role': info.role }));
     });
@@ -72,6 +109,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const onRound = (x) => {
     round = x.round;
+    step('answers', 'done'); step('round2', 'now');
+    event(`round ${x.round} started`);
     $('tally').textContent = `Round ${x.round}: ${x.title.toLowerCase()}, ${x.detail}`;
     $('clerk-sub').textContent = `waiting for round ${x.round}`;
     for (const s of seats.values()) {
@@ -86,6 +125,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (r.round === 2) {
       s.challenge = r;
       cost += Number(r.cost_usd || 0);
+      event(r.ok ? `${r.role.toLowerCase()} challenged` : `${r.role.toLowerCase()}: no challenge`);
+      if (r.ok) s.el.querySelector('.ex').textContent = 'Round 2: ' + plain(r.text).slice(0, 220);
+      s.el.querySelector('.c').textContent = PC.money(Number(s.result.cost_usd || 0) + Number(r.cost_usd || 0));
       s.el.classList.remove('thinking');
       s.el.querySelector('.status').textContent = r.ok ? `challenged · ${r.seconds} s` : 'no challenge';
       const left = [...seats.values()].filter((x) => x.result && x.result.ok && !x.challenge).length;
@@ -101,6 +143,11 @@ document.addEventListener('DOMContentLoaded', () => {
     s.el.classList.remove('thinking');
     s.el.classList.add(r.ok ? 'done' : 'failed');
     s.el.querySelector('.status').textContent = r.ok ? `answered · ${r.seconds} s` : 'no answer';
+    s.el.querySelector('.ex').textContent = r.ok ? plain(r.text).slice(0, 220) : 'No answer: ' + (r.error || 'the seat failed');
+    s.el.querySelector('.c').textContent = PC.money(r.cost_usd || 0);
+    s.el.querySelector('.t').textContent = `${r.seconds} s`;
+    event(r.ok ? `${r.role.toLowerCase()} answered` : `${r.role.toLowerCase()}: no answer`);
+    if ([...seats.values()].every((x) => x.result) && round === 1 && !$('steps').querySelector('[data-step="round2"]')) step('answers', 'done');
     s.el.style.borderColor = r.ok ? '' : '#ff8163';
     const bar = $('strip').querySelector(`[data-role="${CSS.escape(r.role)}"]`);
     if (bar) bar.style.background = r.ok ? s.info.color : '#ff8163';
@@ -110,6 +157,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const onClerk = (c) => {
     cost += Number(c.cost_usd || 0);
+    step('answers', 'done'); step('round2', 'done'); step('summary', c.ok ? 'done' : 'bad');
+    event(c.ok ? 'clerk summed up' : 'the clerk could not sum up');
     $('skeleton').hidden = true;
     $('summary').hidden = false;
     $('summary').innerHTML = c.ok ? PC.md(c.text) : `<p>The clerk could not sum up: ${PC.esc(c.error)}</p>`;
@@ -130,6 +179,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const s = seats.get(x.role);
       if (s && s.result && s.result.ok) s.el.querySelector('.status').textContent = `${x.stance.toLowerCase()} · ${s.result.seconds} s`;
     }
+    if ((st.points || []).length) step('call', 'next');
     const counts = st.seats.reduce((a, x) => ({ ...a, [x.lean]: (a[x.lean] || 0) + 1 }), {});
     $('tally').textContent = `${counts.agree || 0} agree · ${counts.disagree || 0} disagree · ${counts.caution || 0} caution`;
   };
@@ -139,6 +189,8 @@ document.addEventListener('DOMContentLoaded', () => {
     recordId = d.id;
     cost = Number(d.cost_usd || cost);
     $('clock').textContent = `DONE · ${PC.secs(d.duration_ms)} · ${PC.money(cost)}`;
+    event('record kept');
+    runBars();
     $('cost').textContent = PC.money(cost);
     $('stop').hidden = true;
     if (d.stored) {
@@ -205,6 +257,11 @@ document.addEventListener('DOMContentLoaded', () => {
           const val = JSON.parse(data.join('\n'));
           if (ev === 'start') {
             layout(val.seats);
+            estimate = val.rules && val.rules.estimate ? val.rules.estimate : null;
+            const ids = ['answers', ...(val.rounds === 2 || val.scenario === 'full' ? ['round2'] : []), 'summary', 'call'];
+            $('steps').replaceChildren(...ids.map((id, i) => PC.el('li', { 'data-step': id, class: i ? '' : 'now' }, PC.el('span', { class: 'n' }), STEPS[id])));
+            event('convened · ' + ({ one: 'one model', draft: 'draft and check', focused: 'focused council', full: 'full council' }[val.scenario] || 'council'));
+            runBars();
             const scen = { one: 'One model', draft: 'Draft and check', focused: 'Focused council', full: 'Full council' }[val.scenario];
             const where = val.rules && val.rules.folder_id ? val.rules.path : '';
             $('council-where').textContent = [scen, where].filter(Boolean).join(' · ') || 'General council';

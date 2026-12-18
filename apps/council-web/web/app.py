@@ -4,7 +4,9 @@ The web app people use to convene the council and read its decision records, at
 https://council.<domain>. It signs people in with Keycloak (authorization code with PKCE, a
 confidential client) and keeps only a signed, HTTP-only session cookie in the browser; no token
 or key ever reaches the page. Behind it, it talks to the council service inside the cluster with
-the council's key, and streams each seat's answer to the page as it arrives.
+the council's key, and streams each seat's answer to the page as it arrives. Each page is served
+in the person's look (Phase 7.2): their density and theme, kept by the library service, are written
+on <html> before the page leaves the server, so it never paints in the wrong look first.
 """
 
 from __future__ import annotations
@@ -37,6 +39,10 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 VERSION = os.environ.get("COUNCIL_WEB_VERSION", "dev")
 HERE = Path(__file__).parent
 SESSION_COOKIE = "pc_session"
+# the person's look (Phase 7.2); the library service keeps it and checks it
+DENSITIES = ("compact", "comfortable")
+THEMES = ("light", "dark", "system")
+DEFAULT_LOOK = {"density": "compact", "theme": "light"}
 LOGIN_COOKIE = "pc_login"
 
 
@@ -258,38 +264,54 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
              .replace("__APP__", app_url)
              for p in (HERE / "pages").glob("*.html")}
 
-    def page(name: str) -> Response:
-        return Response(pages[name], media_type="text/html; charset=utf-8")
+    def page(name: str, look: dict[str, str] | None = None) -> Response:
+        html = pages[name]
+        if look:
+            # only the known values reach the page (the library checks them too)
+            density = look.get("density") if look.get("density") in DENSITIES else DEFAULT_LOOK["density"]
+            theme = look.get("theme") if look.get("theme") in THEMES else DEFAULT_LOOK["theme"]
+            dark = ' class="is-dark"' if theme == "dark" else ""
+            html = html.replace('<html lang="en">', f'<html lang="en" data-density="{density}" data-theme="{theme}"{dark}>', 1)
+        return Response(html, media_type="text/html; charset=utf-8")
 
-    def signed_in_page(request: Request, name: str) -> Response:
-        if not session(request):
+    async def look_of(sess: dict[str, Any]) -> dict[str, str]:
+        """The person's density and theme; the defaults if the library does not answer, so a page
+        always opens."""
+        code, got = await call("library", "GET", "/v1/preferences", sess)
+        if code != 200 or not isinstance(got, dict):
+            return dict(DEFAULT_LOOK)
+        return {"density": str(got.get("density")), "theme": str(got.get("theme"))}
+
+    async def signed_in_page(request: Request, name: str) -> Response:
+        sess = session(request)
+        if not sess:
             return RedirectResponse("/login?" + urlencode({"next": request.url.path + (
                 "?" + request.url.query if request.url.query else "")}), status_code=302)
-        return page(name)
+        return page(name, await look_of(sess))
 
     @app.get("/")
     async def home(request: Request):
-        return signed_in_page(request, "index.html")
+        return await signed_in_page(request, "index.html")
 
     @app.get("/new")
     async def new_page(request: Request):
-        return signed_in_page(request, "new.html")
+        return await signed_in_page(request, "new.html")
 
     @app.get("/folders/{folder_id}")
     async def folder_page(request: Request, folder_id: str):
-        return signed_in_page(request, "folder.html")
+        return await signed_in_page(request, "folder.html")
 
     @app.get("/folders/{folder_id}/settings")
     async def settings_page(request: Request, folder_id: str):
-        return signed_in_page(request, "settings.html")
+        return await signed_in_page(request, "settings.html")
 
     @app.get("/run")
     async def run_page(request: Request):
-        return signed_in_page(request, "run.html")
+        return await signed_in_page(request, "run.html")
 
     @app.get("/records/{run_id}")
     async def record_page(request: Request, run_id: str):
-        return signed_in_page(request, "record.html")
+        return await signed_in_page(request, "record.html")
 
     @app.get("/signed-out")
     async def signed_out():
@@ -371,6 +393,17 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             return str(uuid.UUID(value))
         except ValueError:
             raise HTTPException(404, "not found")
+
+    # the person's look (Phase 7.2): kept by the library, changed from the account menu
+    @app.get("/api/preferences")
+    async def preferences(request: Request):
+        return await relay("library", "GET", "/v1/preferences", need_session(request))
+
+    @app.put("/api/preferences")
+    async def change_preferences(request: Request):
+        sess = need_session(request)
+        same_site(request)
+        return await relay("library", "PUT", "/v1/preferences", sess, body=await body_of(request))
 
     @app.get("/api/library")
     async def library(request: Request):

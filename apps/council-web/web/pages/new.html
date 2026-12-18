@@ -9,12 +9,14 @@
 <link rel="stylesheet" href="__THEME__/polyclave.css">
 <link rel="stylesheet" href="/static/app.css">
 <link rel="stylesheet" href="/static/ui.css">
+<link rel="stylesheet" href="/static/look.css">
+<script src="/static/theme.js"></script>
 <title>New brief · Polyclave</title>
 <script src="/static/app.js" defer></script>
 <script src="/static/library.js" defer></script>
 <script src="/static/new.js" defer></script>
 </head>
-<body class="pc2 night">
+<body class="pc2">
 <header class="tb">
   <a class="brand" href="/"><img src="__THEME__/logo.svg" alt="">Polyclave</a>
   <form class="gsearch" action="/folders/all" method="get" role="search">
@@ -38,6 +40,7 @@
   </div>
   <div class="brief2-wrap">
     <section>
+      <div class="bcol">
       <h1 class="big" id="h1">What should the council look at?</h1>
       <form class="panel2 bform" id="brief-form">
         <label for="brief-text">Your brief</label>
@@ -46,10 +49,19 @@
           <span class="lbl">Tags</span><span id="tags-slot" class="grow"></span>
         </div>
       </form>
+      <p class="okline" id="saved" hidden></p>
+      <div class="err" id="error" hidden></div>
+      <div id="drafts" hidden>
+        <h2 class="mo">Your saved briefs</h2>
+        <div class="dgrid" id="drafts-list"></div>
+      </div>
+      </div>
+      <div class="ccol">
       <div class="scen">
         <h2>How should the council work?</h2>
         <div class="scards" id="scenarios" role="radiogroup" aria-label="Scenario"></div>
       </div>
+      <div class="device only-compact" id="device" aria-label="The council"></div>
       <div class="panel2 roster" id="roster-panel">
         <div class="roster-head">
           <h2 id="roster-title">Who answers</h2>
@@ -59,11 +71,6 @@
         <div id="roster" role="list"></div>
         <div class="rrow2 clerkrow" id="clerk-row"></div>
       </div>
-      <p class="okline" id="saved" hidden></p>
-      <div class="err" id="error" hidden></div>
-      <div id="drafts" hidden>
-        <h2 class="mo">Your saved briefs</h2>
-        <div class="dgrid" id="drafts-list"></div>
       </div>
     </section>
     <aside>

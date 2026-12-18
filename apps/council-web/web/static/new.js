@@ -130,8 +130,47 @@ document.addEventListener('DOMContentLoaded', async () => {
         PC.el('span', { class: 'mname', text: clerk }), chip(ck), PC.el('span', { class: 'chev', 'aria-hidden': 'true', text: '⌄' })),
         cbad ? PC.el('span', { class: 'mwarn', text: `Keeps data: not allowed in ${cons().path}` }) : null),
       PC.el('span', { class: 'pcell mono' }, cp ? `≈ ${usd(cp.about_usd)}` : '…', PC.el('br'), PC.el('span', { text: cp ? `≈ ${secs(cp.seconds)}` : '' })));
+    drawDevice();
     renderEst();
   };
+
+  // compact (Phase 7.2): the council as a device in the middle of the page. The clerk sits in the
+  // center, wired to each seat; a seat that sits out this scenario is greyed. Click a seat (or the
+  // clerk) to pick its model; the list under it still turns seats on and off.
+  const FLOW = { one: 'one seat answers', draft: 'a draft, then a check', focused: 'the seats answer at once, then the clerk sums up',
+    full: 'answers, a cross-examination, then scores' };
+  const drawDevice = () => {
+    const box = $('device');
+    if (!PC.compact()) { box.replaceChildren(); return; }
+    const list = listed();
+    const n = list.length;
+    const on = new Set(answering().map((r) => r.role));
+    const wires = PC.svg('svg', { class: 'dwires', viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+    const stage = PC.el('div', { class: 'dstage' }, wires);
+    list.forEach((r, i) => {
+      // around the clerk: an ellipse, starting at the top
+      const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+      const x = 50 + 38 * Math.cos(a), y = 50 + 40 * Math.sin(a);
+      const live = on.has(r.role);
+      wires.append(PC.svg('line', { x1: '50', y1: '50', x2: x.toFixed(1), y2: y.toFixed(1), class: live ? 'on' : 'off' }));
+      const allowed = r.solo || roleAllowed(r.role);
+      const card = PC.el('button', { type: 'button', class: 'dseat' + (live ? '' : ' off'), disabled: !allowed,
+        'aria-label': `${r.role}, ${r.model}${live ? '' : ', sits out'}. Change the model`,
+        onclick: () => picker(r.role, r.color, r.model, (m) => { r.model = m; r.on = true; changed(); }) },
+      PC.el('span', { class: 'nm' }, dot(r.color), r.role), PC.el('span', { class: 'md', text: r.model }),
+      PC.el('span', { class: 'jb', text: !allowed ? 'left out by the folder' : live ? (r.job || 'answers') : 'sits out' }));
+      card.style.setProperty('--x', x.toFixed(1) + '%');
+      card.style.setProperty('--y', y.toFixed(1) + '%');
+      stage.append(card);
+    });
+    stage.append(PC.el('button', { type: 'button', class: 'dcore', 'aria-label': `Clerk, ${clerk}. Change the model`,
+      onclick: () => picker('the clerk', '#178A4A', clerk, (m) => { clerk = m; changed(); }, true) },
+    PC.el('span', { class: 'nm' }, dot('#178A4A'), 'Clerk'), PC.el('span', { class: 'md', text: clerk }),
+    PC.el('span', { class: 'jb', text: scenario === 'full' ? 'scores the points' : 'sums up' })));
+    box.replaceChildren(PC.el('div', { class: 'dhead' }, PC.el('span', { text: 'council' }), PC.el('span', { text: FLOW[scenario] })), stage,
+      PC.el('p', { class: 'dnote', text: 'Click a seat or the clerk to pick its model. Greyed seats sit out this scenario.' }));
+  };
+  document.addEventListener('pc:look', () => drawDevice());
 
   // the estimate panel and whether convening is possible
   const problem = () => {

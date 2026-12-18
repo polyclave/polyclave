@@ -24,6 +24,7 @@ The deployment is `platform/charts/library`; its secret `library-env` (key and d
 - **Tags:** up to 12 free-form tags per record.
 - **Archive:** folders and records can be archived and restored. Nothing is deleted.
 - **Saved briefs:** a brief not yet convened, kept in a folder, seen only by its author.
+- **Look:** each person's density and theme, read and changed only for that person.
 - **Safe by default:** a record the library has not been told about is shown nowhere.
 
 ## Endpoints
@@ -39,10 +40,11 @@ The deployment is `platform/charts/library`; its secret `library-env` (key and d
 | `POST /v1/placements` | council | File new records (one or a list); a record already filed keeps its place |
 | `GET/POST /v1/drafts`, `DELETE /v1/drafts/{id}` | front end | Saved briefs |
 | `GET/POST /v1/councils`, `PATCH/DELETE /v1/councils/{id}` | front end | Saved councils (Phase 7.1): a name, a scenario, its seats and models, the clerk's model; private to the person, up to 20, names unique per person; `default: true` makes one the default (only one at a time) |
+| `GET/PUT /v1/preferences` | front end | The person's look (Phase 7.2): `density` (`compact`, the default, or `comfortable`) and `theme` (`light`, the default, `dark`, or `system` to follow the device); `saved` is false until they first choose. A key left out keeps its value |
 | `POST /v1/import` | `66-move-folders-to-library.sh` | The one-time move of Phase 7.0's data from the council database; keeps ids; safe to run again |
 | `/healthz`, `/readyz` | Kubernetes | Alive; database reachable |
 
-Tables, made on start if missing: `folders`, `placements`, `drafts`, `councils`.
+Tables, made on start if missing: `folders`, `placements`, `drafts`, `councils`, `preferences`.
 
 ## Privacy
 

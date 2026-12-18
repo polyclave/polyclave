@@ -64,4 +64,17 @@ def test_records_select_and_placement():
         await rec.save(full)
         got = await rec.get(full["id"])
         assert got["scenario"] == "full" and got["rounds"][0]["round"] == 2
+        # Phase 7.2: the summary says how the council worked and how far the calls have got
+        pts = run(str(uuid.uuid4()), "Points", "V")
+        pts["scenario"] = "focused"
+        pts["clerk"]["structure"]["points"] = [{"text": "p1"}, {"text": "p2"}, {"text": "p3"}]
+        await rec.save(pts)
+        await rec.set_call(pts["id"], 0, {"state": "accepted"})
+        await rec.set_call(pts["id"], 2, {"state": "edited", "wording": "w"})
+        got, _ = await rec.select([pts["id"], a], None, 10, 0)
+        one = next(x for x in got if x["id"] == pts["id"])
+        assert one["scenario"] == "focused" and one["points"] == 3 and one["open_calls"] == 1 and one["final"] is False
+        assert one["calls"] == {"accepted": 1, "edited": 1, "rejected": 0}
+        old = next(x for x in got if x["id"] == a)
+        assert old["scenario"] is None and old["points"] == 0 and old["open_calls"] == 0 and old["final"] is True
     asyncio.run(go())
