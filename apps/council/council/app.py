@@ -103,6 +103,12 @@ ALTER TABLE council_runs ALTER COLUMN placed SET DEFAULT false;
 -- whether the catalog has been told the run's cost and answer counts (Phase 7.1 step 2). Earlier
 -- runs start as not reported, so the catalog learns typical answers and this month's spend from them.
 ALTER TABLE council_runs ADD COLUMN IF NOT EXISTS reported boolean NOT NULL DEFAULT false;
+-- Phase 7.1 scenarios: how the council worked (one, draft, focused, full; null: the whole council,
+-- as before), round 2 of a full council, the person's call on each point, and the final decision
+ALTER TABLE council_runs ADD COLUMN IF NOT EXISTS scenario text;
+ALTER TABLE council_runs ADD COLUMN IF NOT EXISTS rounds jsonb;
+ALTER TABLE council_runs ADD COLUMN IF NOT EXISTS calls jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE council_runs ADD COLUMN IF NOT EXISTS final jsonb;
 """
 
 
@@ -135,10 +141,11 @@ class Records:
         async with await self._conn() as conn:
             await conn.execute(
                 "INSERT INTO council_runs (id, user_ref, status, brief, seats, clerk, cost_usd, duration_ms, service,"
-                " rules, placed) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false)",
+                " rules, placed, scenario, rounds) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false, %s, %s)",
                 (run["id"], run.get("user"), run["status"], Jsonb(run["brief"]), Jsonb(run["seats"]),
                  Jsonb(run["clerk"]), run["cost_usd"], run["duration_ms"], run["service"],
-                 Jsonb(run["rules"]) if run.get("rules") else None))
+                 Jsonb(run["rules"]) if run.get("rules") else None, run.get("scenario"),
+                 Jsonb(run["rounds"]) if run.get("rounds") else None))
             await conn.commit()
 
     async def mark_placed(self, run_id: str) -> None:
@@ -226,13 +233,33 @@ class Records:
         async with await self._conn() as conn:
             cur = await conn.execute(
                 "SELECT id, created_at, user_ref, status, brief, seats, clerk, cost_usd, duration_ms, service,"
-                " rules FROM council_runs WHERE id = %s", (run_id,))
+                " rules, scenario, rounds, calls, final FROM council_runs WHERE id = %s", (run_id,))
             r = await cur.fetchone()
         if not r:
             return None
         return {"id": str(r[0]), "created_at": r[1].isoformat(), "user": r[2], "status": r[3], "brief": r[4],
                 "seats": r[5], "clerk": r[6], "cost_usd": float(r[7]), "duration_ms": r[8], "service": r[9],
-                "rules": r[10]}
+                "rules": r[10], "scenario": r[11], "rounds": r[12] or [], "calls": r[13] or {}, "final": r[14]}
+
+    async def set_call(self, run_id: str, n: int, call: dict[str, Any] | None) -> dict[str, Any]:
+        """The person's call on point n (None takes it back); returns every call on the record."""
+        from psycopg.types.json import Jsonb
+        async with await self._conn() as conn:
+            if call is None:
+                cur = await conn.execute("UPDATE council_runs SET calls = calls - %s WHERE id = %s RETURNING calls",
+                                         (str(n), run_id))
+            else:
+                cur = await conn.execute("UPDATE council_runs SET calls = calls || %s WHERE id = %s RETURNING calls",
+                                         (Jsonb({str(n): call}), run_id))
+            row = await cur.fetchone()
+            await conn.commit()
+        return row[0] if row else {}
+
+    async def set_final(self, run_id: str, final: dict[str, Any]) -> None:
+        from psycopg.types.json import Jsonb
+        async with await self._conn() as conn:
+            await conn.execute("UPDATE council_runs SET final = %s WHERE id = %s", (Jsonb(final), run_id))
+            await conn.commit()
 
 
 def summarize_row(r: tuple) -> dict[str, Any]:
@@ -336,7 +363,15 @@ def seat_messages(cfg: dict[str, Any], seat: dict[str, Any], convo: list[dict[st
     return msgs
 
 
-def clerk_messages(cfg: dict[str, Any], convo: list[dict[str, Any]], results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def round2_text(round2: list[dict[str, Any]] | None) -> str:
+    if not round2:
+        return ""
+    return "\n\nRound 2, the cross-examination (each seat challenged one claim):\n\n" + "\n\n".join(
+        f"### {r['role']} ({r['model']})\n{r['text'] if r['ok'] else '(no answer)'}" for r in round2)
+
+
+def clerk_messages(cfg: dict[str, Any], convo: list[dict[str, Any]], results: list[dict[str, Any]],
+                   round2: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     transcript = "\n\n".join(f"{'Person' if m['role'] == 'user' else 'Council'}: {_text_of(m)}"
                              for m in convo if m.get("role") in ("user", "assistant"))
     answers = "\n\n".join(
@@ -345,7 +380,7 @@ def clerk_messages(cfg: dict[str, Any], convo: list[dict[str, Any]], results: li
     return [
         {"role": "system", "content": cfg["clerk"]["prompt"].strip()},
         {"role": "user", "content": f"The brief and the conversation so far:\n\n{transcript}\n\n"
-                                    f"The seats' answers to the latest message:\n\n{answers}"},
+                                    f"The seats' answers to the latest message:\n\n{answers}{round2_text(round2)}"},
     ]
 
 
@@ -357,9 +392,16 @@ and nothing else, in this shape:
  "claims": [{"text": "<a claim the seats argued about, at most 10 words>",
              "marks": {"<role>": "agree|disagree|silent"}}],
  "steps": [{"title": "<what to do, at most 12 words>", "risk": "<its main risk, at most 12 words>"}],
- "open_questions": ["<what must be checked before deciding, at most 20 words>"]}
+ "open_questions": ["<what must be checked before deciding, at most 20 words>"],
+ "points": [{"text": "<a point the person could adopt as part of the decision, at most 16 words>",
+             "backers": ["<role>"],
+             "scores": {"evidence": 1-5, "feasibility": 1-5, "cost": 1-5},
+             "challenge": {"by": "<the role that challenged it, or empty>", "text": "<the challenge, at most 30 words, or empty>"}}]}
 "lean" is relative to the verdict. One entry in "seats" per seat that answered. 3 to 5 claims, every role
-marked in each. 2 to 4 steps in order. 0 to 3 open questions. Use only what the seats and the clerk said."""
+marked in each. 2 to 4 steps in order. 0 to 3 open questions. 3 to 6 points, the most important first.
+Scores are whole numbers from 1 to 5: evidence (how well supported), feasibility (how practical), cost
+(the cost to act on it; 5 is cheapest). A point's challenge comes from round 2 or from a check of a
+draft, when there was one. Use only what the seats and the clerk said."""
 
 
 def _json_object(text: str) -> tuple[dict[str, Any] | None, str]:
@@ -404,16 +446,60 @@ def structure_from(text: str, roles: list[str]) -> tuple[dict[str, Any] | None, 
     steps = [{"title": str(x.get("title", ""))[:160], "risk": str(x.get("risk", ""))[:160]}
              for x in (d.get("steps") or [])[:4] if isinstance(x, dict) and x.get("title")]
     questions = [str(q)[:240] for q in (d.get("open_questions") or [])[:3] if isinstance(q, str) and q.strip()]
+
+    def score(v: Any) -> int:
+        try:
+            return min(5, max(1, int(round(float(v)))))
+        except (TypeError, ValueError):
+            return 3
+    points = []
+    for x in (d.get("points") or [])[:6]:
+        if not isinstance(x, dict) or not isinstance(x.get("text"), str) or not x["text"].strip():
+            continue
+        sc = x.get("scores") if isinstance(x.get("scores"), dict) else {}
+        ch = x.get("challenge") if isinstance(x.get("challenge"), dict) else {}
+        by = ch.get("by") if ch.get("by") in roles else ""
+        points.append({"text": x["text"].strip()[:200],
+                       "backers": [b for b in (x.get("backers") or []) if b in roles][:8],
+                       "scores": {k: score(sc.get(k)) for k in ("evidence", "feasibility", "cost")},
+                       "challenge": {"by": by, "text": str(ch.get("text") or "")[:300] if by or ch.get("text") else ""}})
     return {"verdict": d["verdict"].strip()[:200], "seats": seats, "claims": claims, "steps": steps,
-            "open_questions": questions}, ""
+            "open_questions": questions, "points": points}, ""
 
 
-def structure_messages(convo: list[dict[str, Any]], results: list[dict[str, Any]], summary: str) -> list[dict[str, Any]]:
+def structure_messages(convo: list[dict[str, Any]], results: list[dict[str, Any]], summary: str,
+                       round2: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     brief = "\n\n".join(_text_of(m) for m in convo if m.get("role") == "user")
     answers = "\n\n".join(f"### {r['role']}\n{r['text']}" for r in results if r["ok"])
     return [{"role": "system", "content": STRUCTURE_PROMPT},
-            {"role": "user", "content": f"Brief:\n{brief}\n\nSeats' answers:\n\n{answers}\n\n"
+            {"role": "user", "content": f"Brief:\n{brief}\n\nSeats' answers:\n\n{answers}{round2_text(round2)}\n\n"
                                         f"Clerk's summary:\n{summary}"}]
+
+
+def solo_messages(cfg: dict[str, Any], prompt: str, convo: list[dict[str, Any]], extra: str = "") -> list[dict[str, Any]]:
+    """A seat of the One model and Draft and check scenarios: its own instructions, not a council role."""
+    words = cfg["limits"].get("seatWords", 400)
+    system = prompt.strip() + f"\n\nKeep to about {words} words. Use short Markdown headings or bullets only where they help."
+    notes = [_text_of(m) for m in convo if m.get("role") == "system" and _text_of(m)]
+    if notes:
+        system += "\n\nInstructions from the person who wrote the brief:\n" + "\n".join(notes)
+    msgs = [{"role": "system", "content": system}]
+    msgs += [{"role": m["role"], "content": _text_of(m)} for m in convo if m.get("role") in ("user", "assistant")]
+    if extra:
+        msgs.append({"role": "user", "content": extra})
+    return msgs
+
+
+def cross_messages(cfg: dict[str, Any], seat: dict[str, Any], convo: list[dict[str, Any]],
+                   results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Round 2 of a full council: a seat reads the other seats' answers and challenges one claim."""
+    others = "\n\n".join(f"### {r['role']}\n{r['text']}" for r in results if r["ok"] and r["role"] != seat["role"])
+    msgs = seat_messages(cfg, seat, convo)
+    msgs[0]["content"] += "\n\n" + cfg["scenarios"]["cross"]["prompt"].strip()
+    mine = next((r["text"] for r in results if r["role"] == seat["role"] and r["ok"]), "(you gave no answer)")
+    msgs += [{"role": "assistant", "content": mine},
+             {"role": "user", "content": f"The other seats' answers:\n\n{others}\n\nNow round 2: your challenge, in the shape given."}]
+    return msgs
 
 
 def run_footer(run_id: str, results: list[dict[str, Any]], cost: float, stored: bool) -> str:
@@ -559,10 +645,49 @@ def chosen_roster(seats: list[dict[str, Any]], c: dict[str, Any], choice: Any) -
     return out
 
 
+SCENARIOS = ("one", "draft", "focused", "full")
+# the seats of the scenarios that are not a council: their name and the council.yaml prompt they use
+SOLO = {"one": [("Answers", "answer")], "draft": [("Drafts", "draft"), ("Checks", "check")]}
+
+
+def scenario_roster(cfg: dict[str, Any], c: dict[str, Any], scenario: str, choice: Any) -> list[dict[str, Any]]:
+    """The seats of a scenario (Phase 7.1). One model and Draft and check have their own seats
+    (Answers; Drafts, then Checks), not council roles, so a folder's roles do not limit them; its
+    zero-retention rule does, through the catalog. A focused council is the seats picked; a full
+    council is every seat the folder allows."""
+    seats = cfg["seats"]
+    if scenario in SOLO:
+        if not (cfg.get("scenarios") or {}).get("answer"):
+            raise HTTPException(400, "this council has no scenarios set up (council.yaml: scenarios)")
+        red = next((x for x in seats if x["role"] == "Red team"), seats[min(1, len(seats) - 1)])
+        defaults = {"Answers": (seats[0]["model"], seats[0].get("color")), "Drafts": (seats[0]["model"], seats[0].get("color")),
+                    "Checks": (red["model"], red.get("color"))}
+        picked: dict[str, str] = {}
+        if choice is not None:
+            if not isinstance(choice, list) or not all(isinstance(x, dict) for x in choice):
+                raise HTTPException(400, "seats: a list of {role, model}")
+            picked = {str(x.get("role")): str(x.get("model") or "").strip()[:120] for x in choice}
+            want = {r for r, _ in SOLO[scenario]}
+            if set(picked) != want:
+                raise HTTPException(400, f"seats: {' and '.join(sorted(want))} for this scenario")
+        return [{"role": role, "model": picked.get(role) or defaults[role][0], "color": defaults[role][1],
+                 "solo": key, "prompt": cfg["scenarios"][key]["prompt"]} for role, key in SOLO[scenario]]
+    allowed = [x["role"] for x in seats if c.get("roles") is None or x["role"] in c["roles"]]
+    if choice is None:
+        rules = apply_constraints(seats, c)
+        return [x for x in seats if x["role"] in rules["seats"]]
+    roster = chosen_roster(seats, c, choice)
+    if scenario == "full":
+        missing = [r for r in allowed if r not in {x["role"] for x in roster}]
+        if missing:
+            raise HTTPException(400, "the full council has every seat the folder allows; missing: " + ", ".join(missing))
+    return roster
+
+
 def roster_body(roster: list[dict[str, Any]], clerk_model: str, brief_chars: int, cfg: dict[str, Any],
-                zero: bool, max_tokens: int | None = None) -> dict[str, Any]:
+                zero: bool, max_tokens: int | None = None, scenario: str | None = None) -> dict[str, Any]:
     """What the catalog needs to estimate a council."""
-    return {"brief_chars": brief_chars, "zero_retention": zero,
+    return {"brief_chars": brief_chars, "zero_retention": zero, "scenario": scenario or "focused",
             "seats": [{"role": x["role"], "model": x["model"]} for x in roster],
             "clerk": {"model": clerk_model},
             "seat_max_tokens": min(max_tokens or cfg["limits"]["seatMaxTokens"], cfg["limits"]["seatMaxTokens"]),
@@ -587,7 +712,7 @@ class Council:
                                                        zero_retention, max_tokens))
 
     async def vet(self, convo: list[dict[str, Any]], c: dict[str, Any], choice: Any,
-                  clerk_choice: Any) -> tuple[list[dict[str, Any]], str, dict[str, Any] | None]:
+                  clerk_choice: Any, scenario: str | None = None) -> tuple[list[dict[str, Any]], str, dict[str, Any] | None]:
         """The roster for a run from the front end: the seats and models picked (or the folder's
         default seats), the clerk's model, and the catalog's estimate. Refuses a model the catalog
         does not know (400), one whose provider keeps data in a zero-retention folder (403), and a
@@ -597,7 +722,9 @@ class Council:
         clerk_model = default_clerk
         if isinstance(clerk_choice, dict) and isinstance(clerk_choice.get("model"), str) and clerk_choice["model"].strip():
             clerk_model = clerk_choice["model"].strip()[:120]
-        if choice is None:
+        if scenario is not None:
+            roster = scenario_roster(cfg, c, scenario, choice)
+        elif choice is None:
             rules = apply_constraints(cfg["seats"], c)
             roster = [x for x in cfg["seats"] if x["role"] in rules["seats"]]
         else:
@@ -605,10 +732,13 @@ class Council:
         if not roster:
             raise HTTPException(400, "no seat may answer in that folder; change its settings")
         zero = bool(c.get("zero_retention"))
-        est = await self.catalog.estimate(roster_body(roster, clerk_model, sum(len(_text_of(m)) for m in convo), cfg, zero))
+        est = await self.catalog.estimate(roster_body(roster, clerk_model, sum(len(_text_of(m)) for m in convo), cfg,
+                                                      zero, scenario=scenario))
         if est is None:
             # the catalog cannot be reached: only the configured seats and clerk, as the folder's rules allow
             defaults = {x["role"]: x for x in cfg["seats"]}
+            if scenario in SOLO:
+                raise HTTPException(503, "the models cannot be checked right now; try again in a minute")
             if clerk_model != default_clerk or any(x["model"] != defaults[x["role"]]["model"] for x in roster):
                 raise HTTPException(503, "the models cannot be checked right now; use the default models or try again")
             if zero and any(x.get("keeps") != "nothing" for x in roster):
@@ -645,9 +775,13 @@ class Council:
     async def run(self, convo: list[dict[str, Any]], user: str | None, max_tokens: int | None,
                   rules: dict[str, Any] | None = None, tags: list[str] | None = None,
                   roster: list[dict[str, Any]] | None = None,
-                  clerk_model: str | None = None) -> AsyncIterator[tuple[str, Any]]:
+                  clerk_model: str | None = None, scenario: str | None = None) -> AsyncIterator[tuple[str, Any]]:
         """Yields ("intro", text), ("seat", result), ("clerk", result), ("done", run) and ("wait", None)
-        while nothing has arrived for a while (so streaming can send keepalives)."""
+        while nothing has arrived for a while (so streaming can send keepalives).
+
+        Scenarios (Phase 7.1): one (a single seat), draft (Drafts, then Checks reads the draft),
+        focused (the seats at once), full (the seats at once, then round 2: each seat challenges one
+        claim; its results come as ("seat", result) with round 2). None is the whole council."""
         cfg = self.s.config
         seat_tokens = min(max_tokens or cfg["limits"]["seatMaxTokens"], cfg["limits"]["seatMaxTokens"])
         clerk_tokens = min(max_tokens or cfg["limits"]["clerkMaxTokens"], cfg["limits"]["clerkMaxTokens"])
@@ -660,34 +794,66 @@ class Council:
         clerk_model = clerk_model or cfg["clerk"]["model"]
         if not seats:
             raise HTTPException(400, "no seat may answer in that folder")
-        yield "start", {"id": run_id, "rules": rules, "seats": [{"seat": i + 1, "role": s["role"], "model": s["model"],
-                                                 "color": s.get("color", "#8B9BB4"), "keeps": s.get("keeps")} for i, s in enumerate(seats)]}
+        rounds = 2 if scenario == "full" else 1
+        yield "start", {"id": run_id, "rules": rules, "scenario": scenario, "rounds": rounds,
+                        "seats": [{"seat": i + 1, "role": s["role"], "model": s["model"], "color": s.get("color", "#8B9BB4"),
+                                   "keeps": s.get("keeps"), "after": "Drafts" if s["role"] == "Checks" else None}
+                                  for i, s in enumerate(seats)]}
         yield "intro", f"**Council in session:** {len(seats)} seats are answering; the clerk sums up at the end.\n\n"
 
-        async def one(i: int, seat: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-            res = await call_model(self.client, self.s, seat["model"], seat_messages(cfg, seat, convo, len(seats)), seat_tokens, user)
+        def messages_for(seat: dict[str, Any], extra: str = "") -> list[dict[str, Any]]:
+            if seat.get("solo"):
+                return solo_messages(cfg, seat["prompt"], convo, extra)
+            return seat_messages(cfg, seat, convo, len(seats))
+
+        async def one(i: int, seat: dict[str, Any], msgs: list[dict[str, Any]], rnd: int = 1) -> tuple[int, dict[str, Any]]:
+            res = await call_model(self.client, self.s, seat["model"], msgs, seat_tokens, user)
             res.update({"seat": i + 1, "role": seat["role"], "model": seat["model"]})
+            if rnd > 1:
+                res["round"] = rnd
             return i, res
 
-        tasks = {asyncio.create_task(one(i, seat)) for i, seat in enumerate(seats)}
+        async def gather(jobs: list[Any], out: list[Any]) -> AsyncIterator[tuple[str, Any]]:
+            tasks = {asyncio.create_task(j) for j in jobs}
+            try:
+                while tasks:
+                    done, tasks = await asyncio.wait(tasks, timeout=KEEPALIVE_SECONDS, return_when=asyncio.FIRST_COMPLETED)
+                    if not done:
+                        yield "wait", None
+                    for t in done:
+                        i, res = t.result()
+                        out[i] = res
+                        yield "seat", res
+            finally:
+                for t in tasks:
+                    t.cancel()
+
         results: list[dict[str, Any] | None] = [None] * len(seats)
-        try:
-            while tasks:
-                done, tasks = await asyncio.wait(tasks, timeout=KEEPALIVE_SECONDS, return_when=asyncio.FIRST_COMPLETED)
-                if not done:
-                    yield "wait", None
-                for t in done:
-                    i, res = t.result()
-                    results[i] = res
-                    yield "seat", res
-        finally:
-            for t in tasks:
-                t.cancel()
+        if scenario == "draft":
+            # the draft first; the check reads it
+            async for ev in gather([one(0, seats[0], messages_for(seats[0]))], results):
+                yield ev
+            draft = results[0]
+            draft_text = draft["text"] if draft and draft["ok"] else "(the draft could not be written)"
+            async for ev in gather([one(1, seats[1], messages_for(seats[1], "The draft answer to check:\n\n" + draft_text))], results):
+                yield ev
+        else:
+            async for ev in gather([one(i, seat, messages_for(seat)) for i, seat in enumerate(seats)], results):
+                yield ev
         final = [r for r in results if r is not None]
+
+        round2: list[dict[str, Any]] = []
+        if scenario == "full" and sum(1 for r in final if r["ok"]) >= 2:
+            yield "round", {"round": 2, "title": "Cross-examination", "detail": "each seat challenges one claim"}
+            answered = [(i, seat) for i, seat in enumerate(seats) if results[i] and results[i]["ok"]]
+            out2: list[dict[str, Any] | None] = [None] * len(seats)
+            async for ev in gather([one(i, seat, cross_messages(cfg, seat, convo, final), 2) for i, seat in answered], out2):
+                yield ev
+            round2 = [r for r in out2 if r is not None]
 
         if any(r["ok"] for r in final):
             clerk_task = asyncio.create_task(call_model(self.client, self.s, clerk_model,
-                                                        clerk_messages(cfg, convo, final), clerk_tokens, user))
+                                                        clerk_messages(cfg, convo, final, round2), clerk_tokens, user))
             while True:
                 done, _ = await asyncio.wait({clerk_task}, timeout=KEEPALIVE_SECONDS)
                 if done:
@@ -703,7 +869,7 @@ class Council:
         structure = None
         if clerk.get("ok"):
             roles = [r["role"] for r in final]
-            msgs = structure_messages(convo, final, clerk["text"])
+            msgs = structure_messages(convo, final, clerk["text"], round2)
             for attempt in (1, 2):
                 st_task = asyncio.create_task(call_model(self.client, self.s, clerk_model, msgs,
                                                          cfg["limits"]["clerkMaxTokens"], user,
@@ -732,8 +898,8 @@ class Council:
         clerk["structure"] = structure
         yield "structure", structure
 
-        cost = sum(float(r.get("cost_usd") or 0) for r in final) + float(clerk.get("cost_usd") or 0)
-        for r in final:
+        cost = (sum(float(r.get("cost_usd") or 0) for r in final + round2) + float(clerk.get("cost_usd") or 0))
+        for r in final + round2:
             seat = next((s for s in seats if s["role"] == r["role"]), {})
             r["color"], r["keeps"] = seat.get("color"), seat.get("keeps")
         answered = sum(1 for r in final if r["ok"])
@@ -743,7 +909,8 @@ class Council:
             "brief": [{"role": m["role"], "content": _text_of(m)} for m in convo],
             "seats": final, "clerk": clerk, "cost_usd": round(cost, 6),
             "duration_ms": int((time.monotonic() - started) * 1000),
-            "rules": rules, "tags": tags or [],
+            "rules": rules, "tags": tags or [], "scenario": scenario,
+            "rounds": [{"round": 2, "answers": round2}] if round2 else [],
         }
         try:
             await self.records.save(run)
@@ -765,7 +932,7 @@ class Council:
         if run["stored"]:
             # tell the catalog the cost and answer counts; if it cannot be reached, the reconciler retries
             if await self.catalog.report([catalog_report(run_id, user, datetime.now(timezone.utc).isoformat(),
-                                                         run["cost_usd"], final, clerk)]):
+                                                         run["cost_usd"], final + round2, clerk)]):
                 try:
                     await self.records.mark_reported([run_id])
                 except Exception as e:
@@ -913,15 +1080,19 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
         except (TypeError, ValueError):
             raise HTTPException(400, "brief_chars is a number")
         zero = bool(rules.get("zero_retention"))
-        if body.get("seats") is None:
+        scenario = body.get("scenario")
+        if scenario is not None and scenario not in SCENARIOS:
+            raise HTTPException(400, "scenario: one, draft, focused or full")
+        if body.get("seats") is None and scenario is None:
             e = await council.estimate(chars, rules["seats"], None, zero)
         else:
             # the seats and models picked on the brief page; not refused here for a model that keeps
             # data or for the budget: the estimate says so (allowed, fits) and the page shows why
-            roster = chosen_roster(cfg["seats"], c, body.get("seats"))
+            roster = (scenario_roster(cfg, c, scenario, body.get("seats")) if scenario
+                      else chosen_roster(cfg["seats"], c, body.get("seats")))
             clerk = body.get("clerk") if isinstance(body.get("clerk"), dict) else {}
             clerk_model = str(clerk.get("model") or cfg["clerk"]["model"])[:120]
-            e = await council.catalog.estimate(roster_body(roster, clerk_model, chars, cfg, zero))
+            e = await council.catalog.estimate(roster_body(roster, clerk_model, chars, cfg, zero, scenario=scenario))
         if e is None:
             raise HTTPException(503, "no estimate right now: the catalog did not answer")
         return {**e, "folder": {"path": c.get("path"), "roles": c.get("roles"), "zero_retention": zero}}
@@ -962,6 +1133,69 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
             raise HTTPException(404, "no such run")
         return run
 
+    CALLS = ("accepted", "rejected", "edited", "open")
+
+    async def own_record(run_id: str, user: Any) -> dict[str, Any]:
+        """A record whose points this person may call: only the person who convened it. (Who may
+        see a record is the library's answer; the front end asks it first.)"""
+        try:
+            rid = str(uuid.UUID(run_id))
+        except ValueError:
+            raise HTTPException(404, "no such record")
+        rec = await state["records"].get(rid)
+        if not rec:
+            raise HTTPException(404, "no such record")
+        if not isinstance(user, str) or rec.get("user") != user:
+            raise HTTPException(403, "only the person who convened the council makes the calls on its points")
+        return rec
+
+    def points_of(rec: dict[str, Any]) -> list[dict[str, Any]]:
+        return ((rec.get("clerk") or {}).get("structure") or {}).get("points") or []
+
+    @app.put("/v1/runs/{run_id}/calls/{n}")
+    async def make_call(request: Request, run_id: str, n: int):
+        """The person's call on one point: accepted, rejected, edited (with their wording) or open."""
+        authorize(request)
+        body = await json_body(request)
+        rec = await own_record(run_id, body.get("user"))
+        if not 0 <= n < len(points_of(rec)):
+            raise HTTPException(404, "no such point")
+        state_ = body.get("state")
+        if state_ not in CALLS:
+            raise HTTPException(400, "state: accepted, rejected, edited or open")
+        wording = str(body.get("wording") or "").strip()[:400]
+        if state_ == "edited" and not wording:
+            raise HTTPException(400, "an edited point needs your wording")
+        call = None if state_ == "open" else {"state": state_, "wording": wording if state_ == "edited" else "",
+                                              "at": datetime.now(timezone.utc).isoformat()}
+        return {"calls": await state["records"].set_call(rec["id"], n, call)}
+
+    @app.post("/v1/runs/{run_id}/final")
+    async def write_final(request: Request, run_id: str):
+        """The final decision: the accepted and edited points, in the person's words, and what was
+        rejected. Written from the calls, without a model; the council's answers stay as they were."""
+        authorize(request)
+        body = await json_body(request)
+        rec = await own_record(run_id, body.get("user"))
+        points, calls = points_of(rec), rec.get("calls") or {}
+        if not points:
+            raise HTTPException(409, "this record has no points to decide on")
+        open_ = [i + 1 for i in range(len(points)) if str(i) not in calls]
+        if open_:
+            raise HTTPException(409, "make a call on every point first; open: " + ", ".join(map(str, open_)))
+        keep = [(calls[str(i)].get("wording") if calls[str(i)]["state"] == "edited" else p["text"])
+                for i, p in enumerate(points) if calls[str(i)]["state"] in ("accepted", "edited")]
+        dropped = [p["text"] for i, p in enumerate(points) if calls[str(i)]["state"] == "rejected"]
+        verdict = ((rec.get("clerk") or {}).get("structure") or {}).get("verdict") or ""
+        lines = ["Decision" + (f" on: {verdict}" if verdict else ""), ""]
+        lines += [f"{k + 1}. {t}" for k, t in enumerate(keep)] or ["(no point was kept)"]
+        if dropped:
+            lines += ["", "Not adopted:"] + [f"- {t}" for t in dropped]
+        final = {"text": "\n".join(lines), "kept": keep, "rejected": dropped, "by": rec["user"],
+                 "at": datetime.now(timezone.utc).isoformat()}
+        await state["records"].set_final(rec["id"], final)
+        return final
+
     @app.post("/v1/runs")
     async def new_run(request: Request):
         """A council run as a stream of JSON events, for the council front end: start, seat (one per
@@ -984,18 +1218,23 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
         # the folder's rules (from the library) decide which seats may read this brief; the person
         # may pick the seats and models within them (the catalog checks each model and the budget);
         # the record keeps a copy of the rules and the models
+        scenario = body.get("scenario")
+        if scenario is not None and scenario not in SCENARIOS:
+            raise HTTPException(400, "scenario: one, draft, focused or full")
         c = await council.library.rules(user, folder)
-        roster, clerk_model, _ = await council.vet(convo, c, body.get("seats"), body.get("clerk"))
+        roster, clerk_model, est = await council.vet(convo, c, body.get("seats"), body.get("clerk"), scenario)
         rules = {**apply_constraints(seats_cfg(), c), "seats": [x["role"] for x in roster],
                  "models": {x["role"]: x["model"] for x in roster}, "clerk_model": clerk_model,
-                 "chosen": body.get("seats") is not None}
+                 "chosen": body.get("seats") is not None, "scenario": scenario,
+                 # what the catalog expected, shown on the record next to what it cost and took
+                 "estimate": {"about_usd": est["about_usd"], "seconds": est["seconds"]} if est else None}
         tags = [str(t)[:32] for t in (body.get("tags") or []) if isinstance(t, str) and t.strip()][:12]
         if council.slots.locked():
             raise HTTPException(429, "the council is busy with other runs; try again in a minute")
 
         async def events() -> AsyncIterator[bytes]:
             async with council.slots:
-                async for kind, val in council.run(convo, user, None, rules, tags, roster, clerk_model):
+                async for kind, val in council.run(convo, user, None, rules, tags, roster, clerk_model, scenario):
                     if kind == "wait":
                         yield b": keepalive\n\n"
                     elif kind == "intro":

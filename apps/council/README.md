@@ -64,6 +64,24 @@ Since Phase 7.1 step 3a `POST /v1/runs` takes `seats: [{role, model}]` and `cler
 
 `council.yaml` gains `job` per seat: its work in a few words, shown on the brief page.
 
+## Scenarios, scored points and the person's call
+
+Since Phase 7.1 step 3b ([ADR 0023](../../adr/0023-scenarios-and-calls.md)) `POST /v1/runs` takes `scenario`: `one`, `draft`, `focused` or `full` (none: the whole council, as before; the workspace always works that way).
+
+| Scenario | Seats | How they work |
+| --- | --- | --- |
+| `one` | `Answers` | one seat answers on its own (`scenarios.answer` in `council.yaml`) |
+| `draft` | `Drafts`, then `Checks` | the check starts after the draft and reads it (`scenarios.draft`, `scenarios.check`) |
+| `focused` | the council roles picked | at once |
+| `full` | every role the folder allows | at once, then round 2: each seat reads the others and challenges one claim (`scenarios.cross`); its answers come as `seat` events with `round: 2`, after a `round` event |
+
+In every scenario the clerk sums up and the record's data gains `points`: the text, who backs it, `scores` (evidence, feasibility, cost to act; 1 to 5, 5 is cheapest to act) and the `challenge` it met. The record keeps `scenario`, `rounds` (round 2's answers), `calls` and `final`, and `rules.estimate` (what the catalog expected).
+
+| Endpoint | What it does |
+| --- | --- |
+| `PUT /v1/runs/{id}/calls/{n}` | `{user, state: accepted|rejected|edited|open, wording}`: the call on point n; only the person who convened the record (403 otherwise) |
+| `POST /v1/runs/{id}/final` | `{user}`: the final decision from the calls (409 while a point is open), written without a model |
+
 `GET /v1/seats` also gives the answer limits (`limits.seat_max_tokens`, `limits.clerk_max_tokens`).
 
 ## Privacy

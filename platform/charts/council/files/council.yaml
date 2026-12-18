@@ -98,6 +98,40 @@ clerk:
     Use only what the seats said; do not add new claims. If a seat gave no answer, say so.
     Be concise: about 400 words.
 
+# How the council works (Phase 7.1): the person picks a scenario on the brief page.
+#   one      One model: one seat answers on its own (prompt: answer)
+#   draft    Draft and check: one model drafts (draft), a second checks the draft (check)
+#   focused  Focused council: the seats chosen answer at once (each seat's own prompt)
+#   full     Full council: every allowed seat, then round 2, a cross-examination (cross)
+# In every scenario the clerk sums up and scores each point; the person then accepts, rejects or
+# edits each point. The workspace (LibreChat) always convenes the whole council, as before.
+scenarios:
+  answer:
+    prompt: |
+      You answer the brief on your own, as a careful senior advisor. Cover what matters: the
+      options, the evidence for each, the main risks, and what you would do and why. Say plainly
+      what you are unsure of or would need to check.
+  draft:
+    prompt: |
+      You write the first draft of an answer to the brief, for a second reviewer to check. Give a
+      clear recommendation, the reasons and evidence for it, the main risks and the steps to take.
+      Say plainly what you are unsure of.
+  check:
+    prompt: |
+      You check a draft answer to the brief, written by another model. List what is wrong,
+      missing, unsupported or risky in the draft, most serious first, and for each say what to
+      change. Then say whether you would still back the draft's recommendation, and on what
+      conditions.
+  cross:
+    prompt: |
+      Round 2 of the council: you have read the other seats' answers to the brief. From your role,
+      pick the one claim by another seat that you most doubt or that matters most if it is wrong.
+      Reply in this shape and nothing more:
+      **Challenge to <role>:** <the claim, in a sentence>
+      **Ruling:** valid | partly valid | wrong
+      **Why:** <two to four sentences>
+      **What would settle it:** <one sentence>
+
 limits:
   # Token limits include the thinking that reasoning models (DeepSeek, Kimi and others) do before
   # they write; a model that runs out before writing anything is asked once more with twice the room.

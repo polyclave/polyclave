@@ -62,6 +62,8 @@ def make(monkeypatch, roles=("workspace-user",)):
             if req.url.path == "/v1/runs/select":
                 body = json.loads(req.content)
                 return httpx.Response(200, json={"runs": [{"id": i, "verdict": "v"} for i in body["ids"]], "more": False})
+            if "/calls/" in req.url.path or req.url.path.endswith("/final"):
+                return httpx.Response(200, json={"got": json.loads(req.content)})
             if req.url.path == "/v1/estimate":
                 body = json.loads(req.content)
                 return httpx.Response(200, json={"about_usd": 0.05, "got": body})
@@ -210,6 +212,16 @@ def test_folder_calls_carry_the_signed_in_person_and_changes_need_this_site(monk
     # a list: the library's selection, the council's summaries, only records the library places
     listed = client.get("/api/runs?folder=all").json()["runs"]
     assert [r["id"] for r in listed] == ["r-visible"] and listed[0]["folder_path"] == "Unfiled"
+    # calls on points: only on a record this person can see, named from the session
+    rid = "11111111-2222-4333-8444-555555555555"
+    r = client.put(f"/api/runs/{rid}/calls/1", json={"state": "accepted", "user": "web:x"}, headers={"origin": PUBLIC})
+    assert r.status_code == 200 and r.json()["got"] == {"user": "web:raj", "state": "accepted", "wording": ""}
+    assert client.post(f"/api/runs/{rid}/final", json={}, headers={"origin": PUBLIC}).json()["got"] == {"user": "web:raj"}
+    assert client.put("/api/runs/99999999-2222-4333-8444-555555555555/calls/1", json={"state": "accepted"},
+                      headers={"origin": PUBLIC}).status_code == 404
+    assert client.put(f"/api/runs/{rid}/calls/1", json={"state": "accepted"}).status_code == 403   # another site
+    got = client.post("/api/estimate", json={"brief_chars": 9, "scenario": "full"}, headers={"origin": PUBLIC}).json()["got"]
+    assert got["scenario"] == "full"
     # a record the library does not let this person see is not fetched from the council
     n = len(seen["council"])
     assert client.get("/api/runs/99999999-2222-4333-8444-555555555555").status_code == 404

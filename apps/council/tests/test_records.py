@@ -52,4 +52,16 @@ def test_records_select_and_placement():
                                      "input_tokens": 0, "output_tokens": 0, "seconds": 0}
         await rec.mark_reported([a, b])
         assert [r["run_id"] for r in await rec.unreported()] == [c]
+        got = await rec.get(a)
+        assert got["scenario"] is None and got["rounds"] == [] and got["calls"] == {} and got["final"] is None
+        assert await rec.set_call(a, 0, {"state": "accepted"}) == {"0": {"state": "accepted"}}
+        assert await rec.set_call(a, 1, {"state": "rejected"}) == {"0": {"state": "accepted"}, "1": {"state": "rejected"}}
+        assert await rec.set_call(a, 0, None) == {"1": {"state": "rejected"}}
+        await rec.set_final(a, {"text": "Decision"})
+        assert (await rec.get(a))["final"] == {"text": "Decision"}
+        full = run(str(uuid.uuid4()), "Full", "V")
+        full.update({"scenario": "full", "rounds": [{"round": 2, "answers": [{"role": "Architecture", "ok": True}]}]})
+        await rec.save(full)
+        got = await rec.get(full["id"])
+        assert got["scenario"] == "full" and got["rounds"][0]["round"] == 2
     asyncio.run(go())

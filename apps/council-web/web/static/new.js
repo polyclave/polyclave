@@ -1,6 +1,7 @@
-// New brief (dark): write the brief, choose where it is filed, pick who answers (each seat on or
-// off, and the model in each seat and the clerk's), see the estimate and what is left of the
-// month's budget, then convene the council or save the brief as a draft.
+// New brief (dark): write the brief, choose where it is filed, choose how the council works (one
+// model, draft and check, a focused council, the full council with round 2), pick who answers
+// (each seat on or off, and the model in each seat and the clerk's), see the estimate and what is
+// left of the month's budget, then convene the council or save the brief as a draft.
 // This page shows; it decides nothing: the folder's rules come from the library, the models,
 // prices and the budget from the catalog, and the council checks the whole choice again before it
 // convenes (Phase 7.1, ADR 0022).
@@ -33,6 +34,22 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // who answers: every seat, on or off, each with a model; and the clerk's model
   const rows = lib.seats.map((s) => ({ role: s.role, job: s.job || '', color: s.color, model: s.model, on: true, def: s.model, defKeeps: s.keeps }));
+  // the scenarios (Phase 7.1): One model and Draft and check have their own seats, not council roles
+  const first = lib.seats[0];
+  const red = lib.seats.find((s) => s.role === 'Red team') || lib.seats[Math.min(1, lib.seats.length - 1)];
+  const solo = (role, job, s) => ({ role, job, color: s.color, model: s.model, on: true, def: s.model, defKeeps: s.keeps, solo: true });
+  const sets = {
+    one: [solo('Answers', 'one model, one answer', first)],
+    draft: [solo('Drafts', 'writes the answer', first), solo('Checks', 'reads the draft, lists what is wrong', red)],
+  };
+  const SCEN = [
+    { id: 'one', name: 'One model', seats: '1 seat', desc: 'One seat answers on its own. The fastest and cheapest.' },
+    { id: 'draft', name: 'Draft and check', seats: '2 seats', desc: 'One model drafts the answer, a second checks it and lists what is wrong.' },
+    { id: 'focused', name: 'Focused council', seats: 'you choose', desc: 'The seats you choose answer at once, then the clerk sums up.' },
+    { id: 'full', name: 'Full council', seats: 'all + round 2', desc: 'Every seat, then a cross-examination round, rubric scores, and your call on each point.' },
+  ];
+  let scenario = 'focused';
+  const typical = {};
   let clerk = lib.clerk.model;
   let est = null;
   const cons = () => (folder && lib.byId.has(folder) ? lib.byId.get(folder).constraints : { roles: null, zero_retention: false, path: 'Unfiled' });
@@ -40,7 +57,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   const keepsOf = (name, fallback) => (models.get(name) ? models.get(name).keeps : fallback || 'unconfirmed');
   const keepsNothing = (name, fallback) => (models.get(name) ? models.get(name).keeps_nothing : fallback === 'nothing');
   const blocked = (name, fallback) => cons().zero_retention && !keepsNothing(name, fallback);
-  const answering = () => rows.filter((r) => r.on && roleAllowed(r.role));
+  const listed = () => sets[scenario] || rows;
+  const answering = () => (sets[scenario] ? sets[scenario]
+    : scenario === 'full' ? rows.filter((r) => roleAllowed(r.role)) : rows.filter((r) => r.on && roleAllowed(r.role)));
 
   // when the folder changes: seats it leaves out are off; a zero-retention folder turns off seats
   // whose default model keeps data (the person can turn them on again with a model that keeps nothing)
@@ -57,20 +76,38 @@ document.addEventListener('DOMContentLoaded', async () => {
   const dot = (color) => { const d = PC.el('span', { class: 'sdot', 'aria-hidden': 'true' }); d.style.setProperty('--dot', color || '#8B9BB4'); return d; };
   const priceOf = (role) => (est && est.seats ? est.seats.find((x) => x.role === role) : null);
 
+  const scenCards = () => {
+    $('scenarios').replaceChildren(...SCEN.map((x) => {
+      const t = typical[x.id];
+      return PC.el('button', { type: 'button', role: 'radio', class: 'scard', 'aria-checked': String(x.id === scenario),
+        onclick: () => { scenario = x.id; changed(); } },
+      PC.el('span', { class: 'top' }, PC.el('b', { text: x.name }), PC.el('span', { class: 'chip', text: x.seats })),
+      PC.el('span', { class: 'desc', text: x.desc }),
+      PC.el('span', { class: 'typ mono', text: t ? `≈ ${usd(t.about_usd)} · ${secs(t.seconds)}` : '…' }));
+    }));
+  };
+
   const render = () => {
     const c = cons();
     const n = answering().length;
-    $('roster-title').textContent = `Who answers: ${n} of ${total} seats`;
-    $('roster-sub').textContent = c.roles ? `${c.path} allows ${c.roles.length} of ${total} seats` : '';
-    $('roster').replaceChildren(...rows.map((r) => {
-      const allowed = roleAllowed(r.role);
+    scenCards();
+    $('roster-title').textContent = {
+      one: 'Who answers', draft: 'Who drafts and who checks',
+      focused: `The council: switch seats on or off, change any model (${n} of ${total})`,
+      full: `The full council: every allowed seat, then round 2 (${n} of ${total})`,
+    }[scenario];
+    $('roster-sub').textContent = c.roles && !sets[scenario] ? `${c.path} allows ${c.roles.length} of ${total} seats` : '';
+    const forced = scenario === 'full';
+    $('roster').replaceChildren(...listed().map((r) => {
+      const allowed = r.solo || roleAllowed(r.role);
+      const on = (forced || r.solo || r.on) && allowed;
       const fb = r.model === r.def ? r.defKeeps : null;
       const k = keepsOf(r.model, fb);
-      const bad = r.on && blocked(r.model, fb);
-      const p = r.on && allowed ? priceOf(r.role) : null;
-      return PC.el('div', { class: 'rrow2' + (r.on && allowed ? '' : ' off'), role: 'listitem' },
-        PC.el('button', { type: 'button', class: 'tgl', 'aria-pressed': String(r.on && allowed), disabled: !allowed,
-          'aria-label': `${r.role}: ${r.on ? 'answers' : 'off'}`,
+      const bad = on && blocked(r.model, fb);
+      const p = on ? priceOf(r.role) : null;
+      return PC.el('div', { class: 'rrow2' + (on ? '' : ' off'), role: 'listitem' },
+        r.solo ? PC.el('span') : PC.el('button', { type: 'button', class: 'tgl', 'aria-pressed': String(on), disabled: !allowed || forced,
+          'aria-label': `${r.role}: ${on ? 'answers' : 'off'}`,
           onclick: () => { r.on = !r.on; changed(); } }, PC.el('span')),
         dot(r.color),
         PC.el('span', { class: 'who2' }, PC.el('b', { text: r.role }), PC.el('span', { text: allowed ? r.job : 'left out by this folder\'s rules' })),
@@ -79,8 +116,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             onclick: () => picker(r.role, r.color, r.model, (m) => { r.model = m; r.on = true; changed(); }) },
           PC.el('span', { class: 'mname', text: r.model }), chip(k), PC.el('span', { class: 'chev', 'aria-hidden': 'true', text: '⌄' })),
           bad ? PC.el('span', { class: 'mwarn', text: `Keeps data: not allowed in ${c.path}` }) : null),
-        PC.el('span', { class: 'pcell mono' }, p ? `≈ ${usd(p.about_usd)}` : r.on && allowed ? '…' : 'off', PC.el('br'),
-          PC.el('span', { text: p ? `≈ ${secs(p.seconds)}` : '' })));
+        PC.el('span', { class: 'pcell mono' }, p ? `≈ ${usd(p.about_usd)}` : on ? '…' : 'off', PC.el('br'),
+          PC.el('span', { text: p ? `≈ ${secs(p.seconds + (p.seconds_round2 || 0))}` : '' })));
     }));
     const ck = keepsOf(clerk, 'nothing');
     const cbad = blocked(clerk, clerk === lib.clerk.model ? 'nothing' : null);
@@ -111,7 +148,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('est-about').textContent = est ? usd(est.about_usd) : '…';
     $('est-max').textContent = est ? `at most ${usd(est.max_usd)}` : '';
     $('est-time').textContent = est ? secs(est.seconds) : '…';
-    $('est-seats').textContent = `${answering().length} of ${total}`;
+    $('est-seats').textContent = sets[scenario] ? `${answering().length} model${answering().length === 1 ? '' : 's'}`
+      : scenario === 'full' ? `${answering().length} + round 2` : `${answering().length} of ${total}`;
     if (b) {
       $('est-left').textContent = `${usd(b.left_usd)} of ${b.limit_usd >= 10 ? '$' + Math.round(b.limit_usd) : usd(b.limit_usd)}`;
       const pct = b.limit_usd ? Math.max(0, Math.min(100, (100 * b.left_usd) / b.limit_usd)) : 0;
@@ -127,22 +165,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     conv.replaceChildren(...(over ? ['Not enough budget left this month'] : ['Convene the council ', PC.el('kbd', { text: '⌘↵' })]));
   };
 
-  // the estimate comes from the council (the folder's rules) and the catalog (prices, budget)
+  // the estimate comes from the council (the folder's rules) and the catalog (prices, budget); the
+  // scenario cards show each scenario's typical price and time for this brief, with its own seats
   let estTimer = null; let estSeq = 0;
+  const pickFor = (id) => {
+    const keep = scenario; scenario = id;
+    const seats = answering().map((r) => ({ role: r.role, model: r.model }));
+    scenario = keep;
+    return seats;
+  };
   const estimate = () => {
     clearTimeout(estTimer);
     estTimer = setTimeout(async () => {
-      const on = answering();
-      if (!on.length) { est = null; render(); return; }
       const seq = ++estSeq;
-      try {
-        const e = await PC.send('POST', '/api/estimate', { brief_chars: text.value.length, folder_id: folder || null,
-          seats: on.map((r) => ({ role: r.role, model: r.model })), clerk: { model: clerk } });
-        if (seq === estSeq) { est = e; render(); }
-      } catch (e) {
-        if (seq === estSeq) { est = null; render(); $('est-about').textContent = '—'; $('est-max').textContent = 'no estimate right now'; }
-      }
-    }, 350);
+      const body = (id) => ({ brief_chars: text.value.length, folder_id: folder || null, scenario: id,
+        seats: pickFor(id), clerk: { model: clerk } });
+      const ids = SCEN.map((x) => x.id).filter((id) => pickFor(id).length);
+      const got = await Promise.all(ids.map((id) => PC.send('POST', '/api/estimate', body(id)).catch(() => null)));
+      if (seq !== estSeq) return;
+      SCEN.forEach((x) => { delete typical[x.id]; });
+      ids.forEach((id, i) => { if (got[i]) typical[id] = got[i]; });
+      est = typical[scenario] || null;
+      render();
+      if (!est && answering().length) { $('est-about').textContent = '—'; $('est-max').textContent = 'no estimate right now'; }
+    }, 400);
   };
   const changed = () => { render(); estimate(); };
 
@@ -229,7 +275,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       $('follow-note').textContent = `A follow-up stays in its record's folder, under its rules: ${lib.path(rec.folder_id || null)}.`;
       // the same seats and models as the earlier record, where it says
       const m = (rec.rules && rec.rules.models) || null;
-      if (m) for (const r of rows) { r.on = r.role in m; if (m[r.role]) r.model = m[r.role]; }
+      if (rec.rules && rec.rules.scenario) scenario = rec.rules.scenario;
+      if (m && sets[scenario]) for (const r of sets[scenario]) { if (m[r.role]) r.model = m[r.role]; }
+      else if (m) for (const r of rows) { r.on = r.role in m; if (m[r.role]) r.model = m[r.role]; }
       if (rec.rules && rec.rules.clerk_model) clerk = rec.rules.clerk_model;
     } catch (e) { err('Could not load the earlier record: ' + e.message); }
     $('fpick').hidden = true;
@@ -282,7 +330,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if ($('convene').disabled) return;
     if (draftId) { try { await PC.send('DELETE', '/api/drafts/' + draftId); } catch (x) { /* the run matters more */ } }
     sessionStorage.setItem('pc-brief', JSON.stringify({ brief, followUpOf, folder_id: folder || null, tags: tagBox.tags(),
-      seats: answering().map((r) => ({ role: r.role, model: r.model })), clerk: { model: clerk } }));
+      scenario, seats: answering().map((r) => ({ role: r.role, model: r.model })), clerk: { model: clerk } }));
     location.href = '/run';
   };
   $('convene').addEventListener('click', convene);

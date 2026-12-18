@@ -24,6 +24,11 @@ def config_file(tmp_path):
         clerk:
           model: clerk-model
           prompt: Sum up.
+        scenarios:
+          answer: {prompt: Answer alone.}
+          draft: {prompt: Write a draft.}
+          check: {prompt: Check the draft.}
+          cross: {prompt: Challenge one claim.}
         limits: {seatMaxTokens: 300, clerkMaxTokens: 400, retryMaxTokens: 800, timeoutSeconds: 5, maxBriefChars: 1000, concurrentRuns: 1}
     """))
     return str(p)
@@ -96,7 +101,11 @@ def gateway(fail_models=(), think_models=(), junk_structure_once=False, no_respo
                                          {"role": "Nobody", "stance": "x", "lean": "agree", "point": "r"}],
                                "claims": [{"text": "Git is better", "marks": {"Architecture": "agree", "Red team": "bogus"}}],
                                "steps": [{"title": "Move docs", "risk": "people stop writing"}],
-                               "open_questions": ["Who owns the docs?"]})
+                               "open_questions": ["Who owns the docs?"],
+                               "points": [{"text": "Move docs to Git", "backers": ["Architecture", "Nobody"],
+                                           "scores": {"evidence": 9, "feasibility": "4", "cost": None},
+                                           "challenge": {"by": "Red team", "text": "people stop writing"}},
+                                          {"text": "Keep the wiki read-only", "backers": [], "scores": {}}]})
         return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
                                          "usage": {"prompt_tokens": 10, "completion_tokens": 5}},
                               headers={"x-litellm-response-cost": "0.001"})
@@ -506,3 +515,109 @@ def test_picked_seats_over_budget(config_file, monkeypatch):
         r = client.post("/v1/runs", headers=AUTH, json={"messages": BRIEF["messages"], "user": "web:mars",
                                                         "seats": [{"role": "Market", "model": "seat-c"}]})
         assert r.status_code == 402 and "budget" in r.json()["detail"]
+
+
+def events_of(body):
+    out = []
+    for block in body.split("\n\n"):
+        lines = dict(l.split(": ", 1) for l in block.split("\n") if ": " in l and not l.startswith(":"))
+        if "event" in lines:
+            out.append((lines["event"], json.loads(lines["data"])))
+    return out
+
+
+def run_scenario(client, scenario, seats=None, user="web:mars"):
+    body = {"messages": BRIEF["messages"], "user": user, "scenario": scenario}
+    if seats is not None:
+        body["seats"] = seats
+    with client.stream("POST", "/v1/runs", json=body, headers=AUTH) as r:
+        assert r.status_code == 200, r.read()
+        return events_of("".join(r.iter_text()))
+
+
+def test_scenario_one_model(config_file, monkeypatch):
+    client, records, calls = make_client(config_file, monkeypatch, catalog=picked_catalog([]))
+    with client:
+        ev = run_scenario(client, "one", [{"role": "Answers", "model": "seat-b"}])
+    start = ev[0][1]
+    assert start["scenario"] == "one" and [s["role"] for s in start["seats"]] == ["Answers"]
+    seat_calls = [c for c in calls if c["model"] == "seat-b"]
+    assert len(seat_calls) == 1 and seat_calls[0]["messages"][0]["content"].startswith("Answer alone.")
+    run = next(iter(records.runs.values()))
+    assert run["scenario"] == "one" and run["rules"]["scenario"] == "one" and run["rules"]["estimate"]["about_usd"] == 0.01
+
+
+def test_scenario_draft_and_check(config_file, monkeypatch):
+    client, records, calls = make_client(config_file, monkeypatch, catalog=picked_catalog([]))
+    with client:
+        ev = run_scenario(client, "draft", [{"role": "Checks", "model": "seat-c"}, {"role": "Drafts", "model": "seat-a"}])
+        assert client.post("/v1/runs", headers=AUTH, json={**BRIEF, "user": "x", "scenario": "draft",
+                                                           "seats": [{"role": "Drafts", "model": "seat-a"}]}).status_code == 400
+    seats = [v for k, v in ev if k == "seat"]
+    assert [s["role"] for s in seats] == ["Drafts", "Checks"]               # in turn
+    check = next(c for c in calls if c["model"] == "seat-c")
+    assert check["messages"][0]["content"].startswith("Check the draft.")
+    assert "The draft answer to check:" in check["messages"][-1]["content"] and "answer from seat-a" in check["messages"][-1]["content"]
+
+
+def test_scenario_full_council_with_round_2(config_file, monkeypatch):
+    client, records, calls = make_client(config_file, monkeypatch, catalog=picked_catalog([]))
+    pick = [{"role": "Architecture", "model": "seat-a"}, {"role": "Red team", "model": "seat-b"}, {"role": "Market", "model": "seat-c"}]
+    with client:
+        ev = run_scenario(client, "full", pick)
+        # every seat the folder allows
+        r = client.post("/v1/runs", headers=AUTH, json={**BRIEF, "user": "x", "scenario": "full", "seats": pick[:2]})
+        assert r.status_code == 400 and "Market" in r.json()["detail"]
+        assert client.post("/v1/runs", headers=AUTH, json={**BRIEF, "user": "x", "scenario": "panel"}).status_code == 400
+    kinds = [k for k, _ in ev]
+    assert kinds.count("seat") == 6 and "round" in kinds and kinds.index("round") < len(kinds) - 1
+    second = [v for k, v in ev if k == "seat" and v.get("round") == 2]
+    assert len(second) == 3
+    cross = [c for c in calls if "Now round 2" in c["messages"][-1]["content"]]
+    assert len(cross) == 3 and all("Challenge one claim." in c["messages"][0]["content"] for c in cross)
+    clerk = next(c for c in calls if c["model"] == "clerk-model" and "Round 2, the cross-examination" in c["messages"][1]["content"])
+    assert clerk
+    run = next(iter(records.runs.values()))
+    assert run["scenario"] == "full" and len(run["rounds"][0]["answers"]) == 3
+    pts = run["clerk"]["structure"]["points"]
+    assert pts[0] == {"text": "Move docs to Git", "backers": ["Architecture"], "scores": {"evidence": 5, "feasibility": 4, "cost": 3},
+                      "challenge": {"by": "Red team", "text": "people stop writing"}}
+    assert pts[1]["scores"] == {"evidence": 3, "feasibility": 3, "cost": 3} and pts[1]["challenge"] == {"by": "", "text": ""}
+
+
+class CallRecords(MemoryRecords):
+    async def get(self, run_id):
+        r = self.runs.get(run_id)
+        return {**r, "calls": r.get("calls", {}), "final": r.get("final")} if r else None
+
+    async def set_call(self, run_id, n, call):
+        calls = self.runs[run_id].setdefault("calls", {})
+        if call is None:
+            calls.pop(str(n), None)
+        else:
+            calls[str(n)] = call
+        return calls
+
+    async def set_final(self, run_id, final):
+        self.runs[run_id]["final"] = final
+
+
+def test_calls_and_the_final_decision(config_file, monkeypatch):
+    client, records, calls = make_client(config_file, monkeypatch, records=CallRecords(), catalog=picked_catalog([]))
+    with client:
+        run_scenario(client, "focused", [{"role": "Architecture", "model": "seat-a"}])
+        rid = next(iter(records.runs))
+        put = lambda n, body, user="web:mars": client.put(f"/v1/runs/{rid}/calls/{n}", headers=AUTH, json={**body, "user": user})
+        assert put(0, {"state": "accepted"}, "web:ana").status_code == 403      # only the person who convened it
+        assert put(5, {"state": "accepted"}).status_code == 404
+        assert put(0, {"state": "maybe"}).status_code == 400
+        assert put(0, {"state": "edited"}).status_code == 400                     # wording needed
+        final = lambda: client.post(f"/v1/runs/{rid}/final", headers=AUTH, json={"user": "web:mars"})
+        assert put(0, {"state": "edited", "wording": "Move the docs to Git within a month"}).json()["calls"]["0"]["state"] == "edited"
+        r = final()
+        assert r.status_code == 409 and "open: 2" in r.json()["detail"]
+        assert put(1, {"state": "rejected"}).status_code == 200
+        f = final().json()
+        assert f["kept"] == ["Move the docs to Git within a month"] and f["rejected"] == ["Keep the wiki read-only"]
+        assert "Not adopted:" in f["text"] and records.runs[rid]["final"]["by"] == "web:mars"
+        assert put(1, {"state": "open"}).json()["calls"] == {"0": records.runs[rid]["calls"]["0"]}

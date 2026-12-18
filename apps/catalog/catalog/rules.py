@@ -16,6 +16,9 @@ CLERK_OVERHEAD_TOKENS = 600
 # The clerk is called twice: the summary, then the record's data (about half as long again)
 CLERK_CALLS = 1.5
 HISTORY = 50          # typical = the median of the last 50 answers
+# Round 2 of a full council: a challenge is shorter than an answer and quicker to write
+ROUND2_SHARE = 0.5
+SCENARIOS = ("one", "draft", "focused", "full")
 CHARS_PER_TOKEN = 4
 
 
@@ -67,7 +70,12 @@ def estimate(models: dict[str, dict[str, Any]], body: dict[str, Any], budget: di
     """The price and time of a council before it is convened.
 
     "About" uses each model's typical answer length; "at most" uses the answer limits. Time is the
-    slowest seat plus the clerk, because the seats answer at the same time."""
+    slowest seat plus the clerk, because the seats answer at the same time. By scenario (Phase 7.1):
+    draft: the check reads the draft and starts after it, so their times add up; full: round 2,
+    where each seat reads every answer and writes a shorter challenge, after round 1."""
+    scenario = body.get("scenario") or "focused"
+    if scenario not in SCENARIOS:
+        raise Refused(400, "scenario: one, draft, focused or full")
     seats = body.get("seats")
     if not isinstance(seats, list) or not seats or len(seats) > 20:
         raise Refused(400, "seats: a list of 1 to 20 {role, model}")
@@ -87,24 +95,51 @@ def estimate(models: dict[str, dict[str, Any]], body: dict[str, Any], budget: di
             raise Refused(400, f"unknown model: {str(name)[:60]}")
         return m
 
-    out, about, most, slowest, seat_out = [], 0.0, 0.0, 0.0, 0.0
-    for s in seats:
+    if scenario == "draft" and len(seats) != 2:
+        raise Refused(400, "draft and check has two seats: the draft, then the check")
+    out, about, most, slowest, seat_out, seat_out_max = [], 0.0, 0.0, 0.0, 0.0, 0.0
+    total_seconds = 0.0
+    for k, s in enumerate(seats):
         if not isinstance(s, dict):
             raise Refused(400, "seats: a list of {role, model}")
         m = model_of(s.get("model"))
         t = m["typical"]
         tin = brief + SEAT_OVERHEAD_TOKENS
-        a, x = price(m, tin, t["output_tokens"]), price(m, tin, seat_max)
+        tin_max = tin
+        if scenario == "draft" and k == 1:      # the check reads the draft
+            tin, tin_max = tin + seat_out, tin + seat_max
+        a, x = price(m, tin, t["output_tokens"]), price(m, tin_max, seat_max)
         about, most, slowest = about + a, most + x, max(slowest, t["seconds"])
+        total_seconds += t["seconds"]
         seat_out += t["output_tokens"]
+        seat_out_max += seat_max
         out.append({"role": str(s.get("role") or "")[:40], "model": m["name"], "about_usd": round(a, 6),
                     "max_usd": round(x, 6), "seconds": t["seconds"], "keeps": m["keeps"],
                     "allowed": not zero or m["keeps_nothing"]})
+    if scenario == "draft":
+        slowest = total_seconds
+    if scenario == "full" and len(seats) > 1:
+        # round 2: each seat reads every answer and writes a challenge
+        r2_slowest, r2_out = 0.0, 0.0
+        for o in out:
+            m = models[o["model"]]
+            t = m["typical"]
+            tin = brief + SEAT_OVERHEAD_TOKENS + seat_out
+            a = price(m, tin, t["output_tokens"] * ROUND2_SHARE)
+            x = price(m, brief + SEAT_OVERHEAD_TOKENS + seat_out_max, seat_max)
+            o["about_usd"], o["max_usd"] = round(o["about_usd"] + a, 6), round(o["max_usd"] + x, 6)
+            o["seconds_round2"] = round(t["seconds"] * ROUND2_SHARE, 1)
+            about, most = about + a, most + x
+            r2_slowest = max(r2_slowest, t["seconds"] * ROUND2_SHARE)
+            r2_out += t["output_tokens"] * ROUND2_SHARE
+        slowest += r2_slowest
+        seat_out += r2_out
+        seat_out_max *= 2
     cm = model_of(clerk.get("model") or "clerk")
     ct = cm["typical"]
     cin = brief + seat_out + CLERK_OVERHEAD_TOKENS
     ca = price(cm, cin, ct["output_tokens"]) * CLERK_CALLS
-    cx = price(cm, brief + len(seats) * seat_max + CLERK_OVERHEAD_TOKENS, clerk_max) * CLERK_CALLS
+    cx = price(cm, brief + seat_out_max + CLERK_OVERHEAD_TOKENS, clerk_max) * CLERK_CALLS
     about, most = about + ca, most + cx
     seconds = round(slowest + ct["seconds"] * CLERK_CALLS, 1)
     left = budget["left_usd"]
@@ -113,6 +148,7 @@ def estimate(models: dict[str, dict[str, Any]], body: dict[str, Any], budget: di
         "clerk": {"model": cm["name"], "about_usd": round(ca, 6), "max_usd": round(cx, 6),
                   "seconds": round(ct["seconds"] * CLERK_CALLS, 1), "keeps": cm["keeps"],
                   "allowed": not zero or cm["keeps_nothing"]},
+        "scenario": scenario, "rounds": 2 if scenario == "full" and len(seats) > 1 else 1,
         "about_usd": round(about, 6), "max_usd": round(most, 6), "seconds": seconds,
         "budget": budget,
         # convening is refused when even the typical cost is more than is left; a warning when the

@@ -403,6 +403,8 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         clerk = body.get("clerk")
         if isinstance(clerk, dict) and isinstance(clerk.get("model"), str) and clerk["model"]:
             out["clerk"] = {"model": clerk["model"][:120]}
+        if isinstance(body.get("scenario"), str) and body["scenario"]:
+            out["scenario"] = body["scenario"][:20]
         return out
 
     @app.post("/api/estimate")
@@ -469,6 +471,25 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     @app.get("/api/runs/{run_id}")
     async def one_run(request: Request, run_id: str):
         return await record_for(need_session(request), run_id)
+
+    @app.put("/api/runs/{run_id}/calls/{n}")
+    async def make_call(request: Request, run_id: str, n: int):
+        """The person's call on one point of a record they can see; the council allows it only for
+        the person who convened the record."""
+        sess = need_session(request)
+        same_site(request)
+        await record_for(sess, run_id)
+        body = await body_of(request)
+        return await relay("council", "PUT", f"/v1/runs/{an_id(run_id)}/calls/{max(0, min(n, 99))}", None,
+                           body={"user": person(sess), "state": body.get("state"),
+                                 "wording": str(body.get("wording") or "")[:400]})
+
+    @app.post("/api/runs/{run_id}/final")
+    async def write_final(request: Request, run_id: str):
+        sess = need_session(request)
+        same_site(request)
+        await record_for(sess, run_id)
+        return await relay("council", "POST", f"/v1/runs/{an_id(run_id)}/final", None, body={"user": person(sess)})
 
     @app.post("/api/folders")
     async def new_folder(request: Request):
