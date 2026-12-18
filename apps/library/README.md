@@ -30,7 +30,7 @@ The deployment is `platform/charts/library`; its secret `library-env` (key and d
 
 | Endpoint | Caller | What it does |
 | --- | --- | --- |
-| `GET /v1/library` | front end | The folders the person can see, with color, constraints, counts, this month's runs and cost and latest verdict; Unfiled, all and archived counts; tags; colors |
+| `GET /v1/library` | front end | The folders the person can see, with color, constraints, counts, this month's runs and cost and latest verdict; Unfiled, all and archived counts; tags; colors; `yours` (the records the person convened and the folders they own, for the account menu) |
 | `POST /v1/folders`, `PATCH /v1/folders/{id}` | front end | Create a folder; change its name, place, color, visibility, seats, zero-retention, confidential, `archived` |
 | `GET /v1/folders/{id}/rules` | council | The constraints for convening there (`unfiled` for Unfiled); 404 or 403 if the person may not |
 | `GET /v1/selection?folder=&tag=` | front end | The record ids a list shows: `all`, `unfiled`, `archive` or a folder id (with its sub-folders) |

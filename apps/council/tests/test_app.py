@@ -410,3 +410,99 @@ def test_catalog_down_does_not_stop_a_run(config_file, monkeypatch):
     with client:
         assert client.post("/v1/chat/completions", headers=AUTH, json=BRIEF).status_code == 200
         assert not any(r.get("reported") for r in records.runs.values())
+
+
+def picked_catalog(seen, known=("seat-a", "seat-b", "seat-c", "other-model", "clerk-model", "cheap-clerk"),
+                   keeps_data=("other-model",), left=50.0, down=False):
+    """A fake catalog: knows some models, some of whose providers keep data."""
+    def catalog(request):
+        if down:
+            raise httpx.ConnectError("down")
+        body = json.loads(request.content)
+        if request.url.path == "/v1/runs":
+            return httpx.Response(200, json={"reported": len(body)})
+        seen.append(body)
+        names = [x["model"] for x in body["seats"]] + [body["clerk"]["model"]]
+        if any(n not in known for n in names):
+            return httpx.Response(400, json={"detail": "unknown model: x"})
+        zero = body.get("zero_retention")
+        seats = [{"role": x["role"], "model": x["model"], "keeps": "55 days" if x["model"] in keeps_data else "nothing",
+                  "allowed": not (zero and x["model"] in keeps_data), "about_usd": 0.001, "max_usd": 0.01, "seconds": 9}
+                 for x in body["seats"]]
+        return httpx.Response(200, json={"seats": seats, "clerk": {"model": body["clerk"]["model"], "allowed": True},
+                                         "about_usd": 0.01, "max_usd": 0.05, "seconds": 20, "fits": 0.01 <= left,
+                                         "warn": False, "allowed": all(s["allowed"] for s in seats),
+                                         "budget": {"left_usd": left, "limit_usd": 100}})
+    return catalog
+
+
+def zero_library(request):
+    if request.url.path.endswith("/rules"):
+        return httpx.Response(200, json={"folder_id": "11111111-1111-4111-8111-111111111111", "path": "Tensor",
+                                         "roles": ["Architecture", "Red team"], "zero_retention": True, "confidential": False})
+    return httpx.Response(200, json={"placed": 1})
+
+
+def test_picked_seats_and_models(config_file, monkeypatch):
+    seen = []
+    client, records, calls = make_client(config_file, monkeypatch, catalog=picked_catalog(seen))
+    pick = {"messages": BRIEF["messages"], "user": "web:mars",
+            "seats": [{"role": "Market", "model": "other-model"}, {"role": "Architecture", "model": "seat-a"}],
+            "clerk": {"model": "cheap-clerk"}}
+    with client:
+        with client.stream("POST", "/v1/runs", json=pick, headers=AUTH) as r:
+            assert r.status_code == 200
+            body = "".join(r.iter_text())
+        start = json.loads(body.split("event: start\ndata: ", 1)[1].split("\n", 1)[0])
+        assert [(s["role"], s["model"], s["keeps"]) for s in start["seats"]] == [("Market", "other-model", "55 days"),
+                                                                                  ("Architecture", "seat-a", "nothing")]
+        used = {c["model"] for c in calls}
+        assert {"other-model", "seat-a", "cheap-clerk"} <= used and "seat-b" not in used and "clerk-model" not in used
+        run = next(iter(records.runs.values()))
+        assert run["rules"]["models"] == {"Market": "other-model", "Architecture": "seat-a"}
+        assert run["rules"]["clerk_model"] == "cheap-clerk" and run["rules"]["chosen"] is True
+        assert run["clerk"]["model"] == "cheap-clerk"
+        # refusals: an unknown model, a seat twice, no such seat
+        bad = lambda **k: client.post("/v1/runs", headers=AUTH, json={**pick, **k}).status_code
+        assert bad(seats=[{"role": "Market", "model": "nope"}]) == 400
+        assert bad(seats=[{"role": "Market", "model": "seat-a"}, {"role": "Market", "model": "seat-b"}]) == 400
+        assert bad(seats=[{"role": "Nobody", "model": "seat-a"}]) == 400
+        assert bad(seats=[]) == 400
+
+
+def test_picked_models_in_a_zero_retention_folder(config_file, monkeypatch):
+    seen = []
+    client, records, calls = make_client(config_file, monkeypatch, library=zero_library, catalog=picked_catalog(seen))
+    folder = "11111111-1111-4111-8111-111111111111"
+    with client:
+        post = lambda seats: client.post("/v1/runs", headers=AUTH, json={"messages": BRIEF["messages"], "user": "web:mars",
+                                                                      "folder_id": folder, "seats": seats})
+        r = post([{"role": "Market", "model": "seat-a"}])           # a role the folder leaves out
+        assert r.status_code == 403 and "Market" in r.json()["detail"]
+        r = post([{"role": "Architecture", "model": "other-model"}])  # its provider keeps data
+        assert r.status_code == 403 and "zero-retention" in r.json()["detail"]
+        assert seen[-1]["zero_retention"] is True
+        assert post([{"role": "Red team", "model": "seat-c"}]).status_code == 200
+        # the estimate says why instead of refusing
+        e = client.post("/v1/estimate", headers=AUTH, json={"brief_chars": 300, "user": "web:mars", "folder_id": folder,
+                                                             "seats": [{"role": "Architecture", "model": "other-model"}]}).json()
+        assert e["allowed"] is False and e["folder"] == {"path": "Tensor", "roles": ["Architecture", "Red team"],
+                                                         "zero_retention": True}
+
+
+def test_picked_models_need_the_catalog(config_file, monkeypatch):
+    client, records, calls = make_client(config_file, monkeypatch, catalog=picked_catalog([], down=True))
+    with client:
+        post = lambda seats, clerk=None: client.post("/v1/runs", headers=AUTH, json={
+            "messages": BRIEF["messages"], "user": "web:mars", "seats": seats, "clerk": clerk})
+        assert post([{"role": "Market", "model": "other-model"}]).status_code == 503
+        assert post([{"role": "Market", "model": "seat-c"}], {"model": "cheap-clerk"}).status_code == 503
+        assert post([{"role": "Market", "model": "seat-c"}]).status_code == 200  # the configured model, the catalog down
+
+
+def test_picked_seats_over_budget(config_file, monkeypatch):
+    client, records, calls = make_client(config_file, monkeypatch, catalog=picked_catalog([], left=0.001))
+    with client:
+        r = client.post("/v1/runs", headers=AUTH, json={"messages": BRIEF["messages"], "user": "web:mars",
+                                                        "seats": [{"role": "Market", "model": "seat-c"}]})
+        assert r.status_code == 402 and "budget" in r.json()["detail"]

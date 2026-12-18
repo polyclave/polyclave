@@ -57,6 +57,12 @@ def price(model: dict[str, Any], tokens_in: float, tokens_out: float) -> float:
     return (tokens_in * model["usd_in"] + tokens_out * model["usd_out"]) / 1_000_000
 
 
+def seat_about(model: dict[str, Any], brief_chars: int) -> float:
+    """What one seat on this model typically costs for a brief of this length (the model picker)."""
+    tin = max(0, brief_chars) / CHARS_PER_TOKEN + SEAT_OVERHEAD_TOKENS
+    return round(price(model, tin, model["typical"]["output_tokens"]), 6)
+
+
 def estimate(models: dict[str, dict[str, Any]], body: dict[str, Any], budget: dict[str, Any]) -> dict[str, Any]:
     """The price and time of a council before it is convened.
 

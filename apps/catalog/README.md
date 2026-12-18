@@ -35,9 +35,9 @@ For a brief of a given length and the seats that would answer it:
 
 | Endpoint | Caller | What it does |
 | --- | --- | --- |
-| `GET /v1/models` | front end | The models: maker, price per 1M tokens in and out, what the provider keeps, typical answer (`?all=true` adds inactive ones) |
+| `GET /v1/models` | front end | The models: maker, price per 1M tokens in and out, what the provider keeps, typical answer (`?all=true` adds inactive ones; `?brief_chars=N` adds `this_brief_usd`, what one seat on it typically costs for that brief, for the model picker) |
 | `POST /v1/models/refresh` | `91-verify-catalog.sh` | Read the gateway's list now |
-| `GET /v1/budget` | front end | The month's limit, spent and left |
+| `GET /v1/budget` | front end | The month's limit, spent and left; with `?user=` also `you_usd`, what that person's runs cost this month (the account menu) |
 | `POST /v1/estimate` | council | `{brief_chars, seats: [{role, model}], clerk: {model}, seat_max_tokens, clerk_max_tokens, zero_retention}` |
 | `POST /v1/runs` | council | A run or a list: `{run_id, user, at, cost_usd, answers: [{model, kind, role, input_tokens, output_tokens, seconds, ok}]}`; a run already reported changes nothing; any text sent along is dropped |
 | `/healthz`, `/readyz` | Kubernetes | Alive; database reachable |

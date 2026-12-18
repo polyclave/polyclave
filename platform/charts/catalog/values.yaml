@@ -7,7 +7,7 @@ cloud: do
 domain: polyclave.com
 
 # Built from apps/catalog by .github/workflows/catalog-image.yml; the tag is apps/catalog/VERSION.
-image: ghcr.io/polyclave/catalog:0.1.0
+image: ghcr.io/polyclave/catalog:0.2.0
 
 # The models, prices and data terms are read from the model gateway (platform/charts/models).
 gatewayUrl: http://litellm.models.svc:4000

@@ -506,6 +506,12 @@ class CatalogClient:
         except httpx.HTTPError as e:
             log.warning("no estimate from the catalog: %s", type(e).__name__)
             return None
+        if r.status_code == 400:
+            try:
+                detail = r.json().get("detail", "the catalog refused the request")
+            except ValueError:
+                detail = "the catalog refused the request"
+            raise HTTPException(400, detail)
         if r.status_code != 200:
             log.warning("no estimate from the catalog: HTTP %s", r.status_code)
             return None
@@ -531,6 +537,38 @@ def apply_constraints(seats: list[dict[str, Any]], c: dict[str, Any]) -> dict[st
     return {**c, "seats": allowed, "limited": len(allowed) < len(seats)}
 
 
+def chosen_roster(seats: list[dict[str, Any]], c: dict[str, Any], choice: Any) -> list[dict[str, Any]]:
+    """The seats a person picked ({role, model} each, Phase 7.1): each role once, every role allowed
+    by the folder's rules. Models are checked by the catalog (known, and what their provider keeps)."""
+    if not isinstance(choice, list) or not choice or len(choice) > len(seats):
+        raise HTTPException(400, "seats: a list of {role, model}, at least one")
+    by_role = {x["role"]: x for x in seats}
+    out, seen = [], set()
+    for ch in choice:
+        if not isinstance(ch, dict) or not isinstance(ch.get("role"), str) or not isinstance(ch.get("model"), str):
+            raise HTTPException(400, "seats: a list of {role, model}")
+        role, model = ch["role"], ch["model"].strip()[:120]
+        if role not in by_role:
+            raise HTTPException(400, f"no such seat: {role[:40]}")
+        if role in seen:
+            raise HTTPException(400, f"seat {role} is listed twice")
+        if c.get("roles") is not None and role not in c["roles"]:
+            raise HTTPException(403, f"the {role} seat is not allowed in {c.get('path') or 'that folder'}")
+        seen.add(role)
+        out.append({**by_role[role], "model": model or by_role[role]["model"]})
+    return out
+
+
+def roster_body(roster: list[dict[str, Any]], clerk_model: str, brief_chars: int, cfg: dict[str, Any],
+                zero: bool, max_tokens: int | None = None) -> dict[str, Any]:
+    """What the catalog needs to estimate a council."""
+    return {"brief_chars": brief_chars, "zero_retention": zero,
+            "seats": [{"role": x["role"], "model": x["model"]} for x in roster],
+            "clerk": {"model": clerk_model},
+            "seat_max_tokens": min(max_tokens or cfg["limits"]["seatMaxTokens"], cfg["limits"]["seatMaxTokens"]),
+            "clerk_max_tokens": min(max_tokens or cfg["limits"]["clerkMaxTokens"], cfg["limits"]["clerkMaxTokens"])}
+
+
 class Council:
     def __init__(self, settings: Settings, records: Records, client: httpx.AsyncClient) -> None:
         self.s = settings
@@ -545,12 +583,47 @@ class Council:
         """The catalog's estimate for the seats this council would convene."""
         cfg = self.s.config
         seats = [x for x in cfg["seats"] if roles is None or x["role"] in roles]
-        return await self.catalog.estimate({
-            "brief_chars": brief_chars, "zero_retention": zero_retention,
-            "seats": [{"role": x["role"], "model": x["model"]} for x in seats],
-            "clerk": {"model": cfg["clerk"]["model"]},
-            "seat_max_tokens": min(max_tokens or cfg["limits"]["seatMaxTokens"], cfg["limits"]["seatMaxTokens"]),
-            "clerk_max_tokens": min(max_tokens or cfg["limits"]["clerkMaxTokens"], cfg["limits"]["clerkMaxTokens"])})
+        return await self.catalog.estimate(roster_body(seats, cfg["clerk"]["model"], brief_chars, cfg,
+                                                       zero_retention, max_tokens))
+
+    async def vet(self, convo: list[dict[str, Any]], c: dict[str, Any], choice: Any,
+                  clerk_choice: Any) -> tuple[list[dict[str, Any]], str, dict[str, Any] | None]:
+        """The roster for a run from the front end: the seats and models picked (or the folder's
+        default seats), the clerk's model, and the catalog's estimate. Refuses a model the catalog
+        does not know (400), one whose provider keeps data in a zero-retention folder (403), and a
+        run that does not fit the month's budget (402)."""
+        cfg = self.s.config
+        default_clerk = cfg["clerk"]["model"]
+        clerk_model = default_clerk
+        if isinstance(clerk_choice, dict) and isinstance(clerk_choice.get("model"), str) and clerk_choice["model"].strip():
+            clerk_model = clerk_choice["model"].strip()[:120]
+        if choice is None:
+            rules = apply_constraints(cfg["seats"], c)
+            roster = [x for x in cfg["seats"] if x["role"] in rules["seats"]]
+        else:
+            roster = chosen_roster(cfg["seats"], c, choice)
+        if not roster:
+            raise HTTPException(400, "no seat may answer in that folder; change its settings")
+        zero = bool(c.get("zero_retention"))
+        est = await self.catalog.estimate(roster_body(roster, clerk_model, sum(len(_text_of(m)) for m in convo), cfg, zero))
+        if est is None:
+            # the catalog cannot be reached: only the configured seats and clerk, as the folder's rules allow
+            defaults = {x["role"]: x for x in cfg["seats"]}
+            if clerk_model != default_clerk or any(x["model"] != defaults[x["role"]]["model"] for x in roster):
+                raise HTTPException(503, "the models cannot be checked right now; use the default models or try again")
+            if zero and any(x.get("keeps") != "nothing" for x in roster):
+                raise HTTPException(403, "a seat whose provider keeps data is not allowed in a zero-retention folder")
+            return roster, clerk_model, None
+        if not est.get("allowed", True):
+            raise HTTPException(403, f"{c.get('path') or 'This folder'} takes zero-retention seats only: "
+                                "pick models whose provider keeps nothing")
+        if not est.get("fits", True):
+            b = est.get("budget") or {}
+            raise HTTPException(402, "not enough budget left this month: this run would cost about "
+                                f"${est['about_usd']:.3f} and ${b.get('left_usd', 0):.2f} of ${b.get('limit_usd', 0):.0f} is left")
+        keeps = {x["role"]: x.get("keeps") for x in est.get("seats") or []}
+        roster = [{**x, "keeps": keeps.get(x["role"], x.get("keeps"))} for x in roster]
+        return roster, clerk_model, est
 
     async def check_budget(self, convo: list[dict[str, Any]], roles: list[str] | None, max_tokens: int | None) -> None:
         """Refuses a run whose typical cost is more than is left of the month's budget (the
@@ -570,7 +643,9 @@ class Council:
             raise HTTPException(413, f"brief too long ({size} characters; limit {self.s.config['limits']['maxBriefChars']})")
 
     async def run(self, convo: list[dict[str, Any]], user: str | None, max_tokens: int | None,
-                  rules: dict[str, Any] | None = None, tags: list[str] | None = None) -> AsyncIterator[tuple[str, Any]]:
+                  rules: dict[str, Any] | None = None, tags: list[str] | None = None,
+                  roster: list[dict[str, Any]] | None = None,
+                  clerk_model: str | None = None) -> AsyncIterator[tuple[str, Any]]:
         """Yields ("intro", text), ("seat", result), ("clerk", result), ("done", run) and ("wait", None)
         while nothing has arrived for a while (so streaming can send keepalives)."""
         cfg = self.s.config
@@ -578,7 +653,11 @@ class Council:
         clerk_tokens = min(max_tokens or cfg["limits"]["clerkMaxTokens"], cfg["limits"]["clerkMaxTokens"])
         run_id = str(uuid.uuid4())
         started = time.monotonic()
-        seats = cfg["seats"] if rules is None else [s for s in cfg["seats"] if s["role"] in rules["seats"]]
+        if roster is not None:
+            seats = roster
+        else:
+            seats = cfg["seats"] if rules is None else [s for s in cfg["seats"] if s["role"] in rules["seats"]]
+        clerk_model = clerk_model or cfg["clerk"]["model"]
         if not seats:
             raise HTTPException(400, "no seat may answer in that folder")
         yield "start", {"id": run_id, "rules": rules, "seats": [{"seat": i + 1, "role": s["role"], "model": s["model"],
@@ -607,7 +686,7 @@ class Council:
         final = [r for r in results if r is not None]
 
         if any(r["ok"] for r in final):
-            clerk_task = asyncio.create_task(call_model(self.client, self.s, cfg["clerk"]["model"],
+            clerk_task = asyncio.create_task(call_model(self.client, self.s, clerk_model,
                                                         clerk_messages(cfg, convo, final), clerk_tokens, user))
             while True:
                 done, _ = await asyncio.wait({clerk_task}, timeout=KEEPALIVE_SECONDS)
@@ -617,7 +696,7 @@ class Council:
             clerk = clerk_task.result()
         else:
             clerk = {"ok": False, "error": "no seat answered", "cost_usd": 0.0}
-        clerk["model"] = cfg["clerk"]["model"]
+        clerk["model"] = clerk_model
         yield "clerk", clerk
 
         # The record's data (verdict, stances, claims, steps, open questions), from the clerk.
@@ -626,7 +705,7 @@ class Council:
             roles = [r["role"] for r in final]
             msgs = structure_messages(convo, final, clerk["text"])
             for attempt in (1, 2):
-                st_task = asyncio.create_task(call_model(self.client, self.s, cfg["clerk"]["model"], msgs,
+                st_task = asyncio.create_task(call_model(self.client, self.s, clerk_model, msgs,
                                                          cfg["limits"]["clerkMaxTokens"], user,
                                                          {"response_format": {"type": "json_object"}}))
                 while True:
@@ -800,8 +879,8 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
         """The seats and the clerk, so a page can show which seats a folder's rules leave in."""
         authorize(request)
         cfg = state["settings"].config
-        return {"seats": [{"role": x["role"], "model": x["model"], "color": x.get("color"), "keeps": x.get("keeps")}
-                          for x in cfg["seats"]],
+        return {"seats": [{"role": x["role"], "model": x["model"], "color": x.get("color"), "keeps": x.get("keeps"),
+                           "job": x.get("job")} for x in cfg["seats"]],
                 "clerk": {"model": cfg["clerk"]["model"]},
                 # the answer limits, for estimates ("at most")
                 "limits": {"seat_max_tokens": cfg["limits"]["seatMaxTokens"],
@@ -826,15 +905,26 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
                 folder = str(uuid.UUID(str(folder)))
             except ValueError:
                 raise HTTPException(404, "no such folder")
-        rules = apply_constraints(seats_cfg(), await council.library.rules(user, folder))
+        c = await council.library.rules(user, folder)
+        rules = apply_constraints(seats_cfg(), c)
+        cfg = state["settings"].config
         try:
-            chars = max(0, min(int(body.get("brief_chars") or 0), state["settings"].config["limits"]["maxBriefChars"]))
+            chars = max(0, min(int(body.get("brief_chars") or 0), cfg["limits"]["maxBriefChars"]))
         except (TypeError, ValueError):
             raise HTTPException(400, "brief_chars is a number")
-        e = await council.estimate(chars, rules["seats"], None, bool(rules.get("zero_retention")))
+        zero = bool(rules.get("zero_retention"))
+        if body.get("seats") is None:
+            e = await council.estimate(chars, rules["seats"], None, zero)
+        else:
+            # the seats and models picked on the brief page; not refused here for a model that keeps
+            # data or for the budget: the estimate says so (allowed, fits) and the page shows why
+            roster = chosen_roster(cfg["seats"], c, body.get("seats"))
+            clerk = body.get("clerk") if isinstance(body.get("clerk"), dict) else {}
+            clerk_model = str(clerk.get("model") or cfg["clerk"]["model"])[:120]
+            e = await council.catalog.estimate(roster_body(roster, clerk_model, chars, cfg, zero))
         if e is None:
             raise HTTPException(503, "no estimate right now: the catalog did not answer")
-        return e
+        return {**e, "folder": {"path": c.get("path"), "roles": c.get("roles"), "zero_retention": zero}}
 
     @app.get("/v1/runs")
     async def list_runs(request: Request, limit: int = 20):
@@ -891,19 +981,21 @@ def create_app(settings: Settings | None = None, records: Records | None = None,
                 folder = str(uuid.UUID(str(folder)))
             except ValueError:
                 raise HTTPException(404, "no such folder")
-        # the folder's rules (from the library) decide which seats may read this brief; the record
-        # keeps a copy
-        rules = apply_constraints(seats_cfg(), await council.library.rules(user, folder))
-        if not rules["seats"]:
-            raise HTTPException(400, "no seat may answer in that folder; change its settings")
+        # the folder's rules (from the library) decide which seats may read this brief; the person
+        # may pick the seats and models within them (the catalog checks each model and the budget);
+        # the record keeps a copy of the rules and the models
+        c = await council.library.rules(user, folder)
+        roster, clerk_model, _ = await council.vet(convo, c, body.get("seats"), body.get("clerk"))
+        rules = {**apply_constraints(seats_cfg(), c), "seats": [x["role"] for x in roster],
+                 "models": {x["role"]: x["model"] for x in roster}, "clerk_model": clerk_model,
+                 "chosen": body.get("seats") is not None}
         tags = [str(t)[:32] for t in (body.get("tags") or []) if isinstance(t, str) and t.strip()][:12]
-        await council.check_budget(convo, rules["seats"], None)
         if council.slots.locked():
             raise HTTPException(429, "the council is busy with other runs; try again in a minute")
 
         async def events() -> AsyncIterator[bytes]:
             async with council.slots:
-                async for kind, val in council.run(convo, user, None, rules, tags):
+                async for kind, val in council.run(convo, user, None, rules, tags, roster, clerk_model):
                     if kind == "wait":
                         yield b": keepalive\n\n"
                     elif kind == "intro":

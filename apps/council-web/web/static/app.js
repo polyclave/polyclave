@@ -157,6 +157,16 @@ PC.keys = {};
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target;
+  // a key meant for a dialog (Esc closes it) or the open account menu is not a page shortcut
+  if (t && t.closest && t.closest('dialog')) return;
+  const openMenu = document.querySelector('.who .menu:not([hidden])');
+  if (openMenu && e.key === 'Escape') {
+    openMenu.hidden = true;
+    const b = document.getElementById('who');
+    if (b) { b.setAttribute('aria-expanded', 'false'); b.focus(); }
+    e.preventDefault();
+    return;
+  }
   const typing = t && (t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName)
     || (t.tagName === 'INPUT' && !/^(checkbox|radio|button|submit)$/.test(t.type)));
   if (typing) {
@@ -169,27 +179,82 @@ document.addEventListener('keydown', (e) => {
     '/': () => { const s = document.querySelector('[data-search]') || document.getElementById('gsearch'); if (s) s.focus(); },
     n: () => { location.href = PC.newHref || '/new'; },
     g: () => { if (PC.lib && PC.lib.jump) PC.lib.jump(); },
+    '?': () => PC.shortcuts(),
   })[k];
   if (run) { e.preventDefault(); run(e); }
 });
 
-// Header: the person's initials and a menu with sign-out; highlight the current page.
+// The keyboard shortcuts, in a dialog (the ? key, and the account menu).
+PC.shortcuts = () => {
+  const keys = [['/', 'Search records, folders and tags'], ['N', 'New brief'], ['G', 'Go to a folder'],
+    ['F', 'Follow-up, on a record'], ['← →', 'Previous and next record'], ['⌘↵', 'Convene the council, on a brief'],
+    ['Esc', 'Back, or close'], ['?', 'These shortcuts']];
+  const dlg = PC.el('dialog', { class: 'dlg keysdlg', 'aria-label': 'Keyboard shortcuts' },
+    PC.el('h2', { text: 'Keyboard shortcuts' }),
+    PC.el('p', { class: 'sub', text: 'Not while you type in a field.' }),
+    PC.el('dl', {}, ...keys.flatMap(([k, t]) => [PC.el('dt', {}, PC.el('kbd', { text: k })), PC.el('dd', { text: t })])),
+    PC.el('div', { class: 'dlg-foot' }, PC.el('span'), PC.el('button', { type: 'button', class: 'btn', text: 'Close', onclick: () => dlg.close() })));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+};
+
+// The account menu under the initials (Phase 7.1): who is signed in and how, their decisions,
+// this month's cost and folders, when the session ends, their account page, shortcuts, sign-out.
+PC.accountMenu = async (menu, me) => {
+  const initials = (me.name || me.username).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '·';
+  const nums = PC.el('div', { class: 'nums' },
+    PC.el('div', {}, 'Decisions', PC.el('b', { id: 'acct-records', text: '…' })),
+    PC.el('div', {}, 'This month', PC.el('b', { id: 'acct-month', text: '…' })),
+    PC.el('div', {}, 'Folders', PC.el('b', { id: 'acct-folders', text: '…' })));
+  const ends = new Date(me.session_ends);
+  menu.className = 'menu acct';
+  menu.setAttribute('aria-label', 'Account');
+  menu.replaceChildren(
+    PC.el('div', { class: 'me' }, PC.el('span', { class: 'av', 'aria-hidden': 'true', text: initials }),
+      PC.el('span', { class: 'txt' }, PC.el('b', { text: me.name || me.username }), PC.el('span', { text: me.username + (me.email ? ' · ' + me.email : '') }))),
+    PC.el('div', { class: 'chips' }, PC.el('span', { class: 'mem', text: 'Workspace member' }),
+      me.admin ? PC.el('span', { class: 'adm', text: 'Platform administrator' }) : null,
+      me.passkey ? PC.el('span', { text: 'Signed in with a passkey' }) : null),
+    nums,
+    PC.el('div', { class: 'line' }, PC.el('span', { text: 'Session ends' }),
+      PC.el('b', { text: `${ends.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })} (${me.session_hours} hours from sign-in)` })),
+    PC.el('a', { href: me.account_url, target: '_blank', rel: 'noopener' }, 'Account and passkeys', PC.el('span', { 'aria-hidden': 'true', text: '↗' })),
+    PC.el('button', { type: 'button', class: 'lnk', onclick: () => PC.shortcuts() }, 'Keyboard shortcuts', PC.el('kbd', { text: '?' })),
+    PC.el('a', { class: 'out', href: '/logout', text: 'Sign out' }));
+  let loaded = false;
+  return async () => {
+    if (loaded) return;
+    loaded = true;
+    const [lib, budget] = await Promise.all([PC.api('/api/library').catch(() => null), PC.api('/api/budget').catch(() => null)]);
+    const put = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+    put('acct-records', lib && lib.yours ? String(lib.yours.records) : '—');
+    put('acct-folders', lib && lib.yours ? String(lib.yours.folders) : '—');
+    put('acct-month', budget && budget.you_usd !== undefined ? '$' + Number(budget.you_usd).toFixed(2) : '—');
+  };
+};
+
+// Header: the person's initials and the account menu; highlight the current page.
 document.addEventListener('DOMContentLoaded', async () => {
   const btn = document.getElementById('who');
   const menu = document.getElementById('who-menu');
   if (btn && menu) {
+    let onOpen = null;
+    const close = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
     btn.addEventListener('click', () => {
       const open = menu.hidden;
       menu.hidden = !open;
       btn.setAttribute('aria-expanded', String(open));
+      if (open && onOpen) onOpen();
     });
-    document.addEventListener('click', (e) => { if (!e.target.closest('.who')) { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); } });
+    document.addEventListener('click', (e) => { if (!e.target.closest('.who')) close(); });
     try {
       const me = await PC.api('/api/me');
       PC.me = me;
       const name = me.name || me.username;
       btn.textContent = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '·';
-      document.getElementById('who-name').textContent = name;
+      btn.setAttribute('aria-label', 'Account, ' + name);
+      onOpen = await PC.accountMenu(menu, me);
       document.dispatchEvent(new CustomEvent('pc:me', { detail: me }));
     } catch (e) { /* redirected to sign-in */ }
   }

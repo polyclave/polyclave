@@ -16,6 +16,8 @@ PC.lib.rulesOf = (seats, c) => {
 PC.lib.load = async () => {
   const [lib, seatInfo] = await Promise.all([PC.api('/api/library'), PC.api('/api/seats')]);
   lib.seats = seatInfo.seats;
+  lib.clerk = seatInfo.clerk;      // the clerk's default model
+  lib.limits = seatInfo.limits;    // the answer limits ("at most")
   for (const f of lib.folders) f.rules = PC.lib.rulesOf(lib.seats, f.constraints);
   lib.byId = new Map(lib.folders.map((f) => [f.id, f]));
   lib.children = new Map();

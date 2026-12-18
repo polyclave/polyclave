@@ -18,6 +18,7 @@ import os
 import secrets
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator
 from urllib.parse import urlencode, urlsplit
@@ -216,8 +217,13 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             resp = RedirectResponse("/signed-out?reason=denied", status_code=302)
             resp.delete_cookie(LOGIN_COOKIE, path="/callback")
             return resp
+        amr = idt.get("amr") or access.get("amr") or []
         sess = {"sub": idt["sub"], "username": idt.get("preferred_username") or idt["sub"],
                 "name": idt.get("name") or idt.get("preferred_username") or "", "admin": "platform-admin" in roles,
+                "email": idt.get("email") or "",
+                # how the person signed in, when Keycloak says so (shown in the account menu)
+                "passkey": any(str(m).lower() in ("hwk", "webauthn", "passkey", "swk") for m in amr)
+                           if isinstance(amr, list) else False,
                 "idt": tokens["id_token"], "exp": time.time() + s.session_hours * 3600}
         resp = RedirectResponse(pending["next"], status_code=302)
         resp.delete_cookie(LOGIN_COOKIE, path="/callback")
@@ -306,7 +312,11 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     async def me(request: Request):
         sess = need_session(request)
         return {"name": sess["name"], "username": sess["username"], "admin": sess["admin"], "version": VERSION,
-                "theme": s.theme_url}
+                "theme": s.theme_url, "email": sess.get("email", ""), "passkey": bool(sess.get("passkey")),
+                "session_ends": datetime.fromtimestamp(float(sess["exp"]), timezone.utc).isoformat(),
+                "session_hours": s.session_hours,
+                # the person's own account page in Keycloak: name, passkeys, password, sessions
+                "account_url": f"{s.issuer}/account"}
 
     def person(sess: dict[str, Any]) -> str:
         # who the council service applies folder rules for; set here from the signed-in session,
@@ -372,14 +382,28 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         return await relay("council", "GET", "/v1/seats", None)
 
     @app.get("/api/models")
-    async def models(request: Request):
+    async def models(request: Request, brief_chars: int | None = None):
         need_session(request)
-        return await relay("catalog", "GET", "/v1/models", None)
+        return await relay("catalog", "GET", "/v1/models", None,
+                           {"brief_chars": max(0, min(brief_chars, 100000)) if brief_chars is not None else None})
 
     @app.get("/api/budget")
     async def budget(request: Request):
-        need_session(request)
-        return await relay("catalog", "GET", "/v1/budget", None)
+        # the month's budget, and what this person's runs cost (the catalog adds you_usd)
+        return await relay("catalog", "GET", "/v1/budget", need_session(request))
+
+    def picked(body: dict[str, Any]) -> dict[str, Any]:
+        """The seats and models picked on the brief page, passed on as they are shaped; the council
+        and the catalog decide whether they are allowed."""
+        out: dict[str, Any] = {}
+        seats = body.get("seats")
+        if isinstance(seats, list):
+            out["seats"] = [{"role": str(x.get("role"))[:40], "model": str(x.get("model"))[:120]}
+                            for x in seats[:20] if isinstance(x, dict) and x.get("role") and x.get("model")]
+        clerk = body.get("clerk")
+        if isinstance(clerk, dict) and isinstance(clerk.get("model"), str) and clerk["model"]:
+            out["clerk"] = {"model": clerk["model"][:120]}
+        return out
 
     @app.post("/api/estimate")
     async def estimate(request: Request):
@@ -393,7 +417,8 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         except (TypeError, ValueError):
             raise HTTPException(400, "brief_chars is a number")
         return await relay("council", "POST", "/v1/estimate", None,
-                           body={"brief_chars": chars, "folder_id": folder, "user": person(sess)})
+                           body={"brief_chars": chars, "folder_id": folder, "user": person(sess),
+                                 **picked(body)})
 
     @app.get("/api/runs")
     async def runs(request: Request, limit: int = 30, offset: int = 0, folder: str = "all",
@@ -493,11 +518,12 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
                 messages.append({"role": "assistant", "content": rec["clerk"]["text"]})
         messages.append({"role": "user", "content": brief})
         tags = body.get("tags") if isinstance(body.get("tags"), list) else []
+        pick = picked(body)
 
         async def stream_run() -> AsyncIterator[bytes]:
             async with client.stream("POST", f"{s.council_url}/v1/runs", headers=council_headers,
                                      json={"messages": messages, "user": user, "folder_id": folder,
-                                           "tags": tags[:12]}, timeout=None) as r:
+                                           "tags": tags[:12], **pick}, timeout=None) as r:
                 if r.status_code != 200:
                     detail = (await r.aread()).decode(errors="replace")[:300]
                     try:

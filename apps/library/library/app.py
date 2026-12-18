@@ -208,6 +208,9 @@ class Library:
                       "cost": round(un["cost"] + sum(f["month_cost"] for f in tops), 6)},
             "unfiled_latest": un["latest"],
             "colors": list(FOLDER_COLORS),
+            # for the account menu: the records this person convened, and the folders they own
+            "yours": {"records": sum(1 for p in places if user and p["owner"] == user),
+                      "folders": sum(1 for f in out if f["mine"] and not f["archived"])},
         }
 
     async def selection(self, user: str | None, folder: str, tag: str | None) -> dict[str, Any]:

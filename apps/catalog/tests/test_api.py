@@ -76,7 +76,11 @@ def test_catalog_end_to_end(client):
     old = run(5.0, [], datetime.now(timezone.utc) - timedelta(days=40))
     client.post("/v1/runs", headers=AUTH, json=old)
     b = client.get("/v1/budget", headers=AUTH).json()
-    assert b["spent_usd"] == 0.4 and b["left_usd"] == 0.6 and b["limit_usd"] == 1.0
+    assert b["spent_usd"] == 0.4 and b["left_usd"] == 0.6 and b["limit_usd"] == 1.0 and "you_usd" not in b
+    assert client.get("/v1/budget?user=web:mars", headers=AUTH).json()["you_usd"] == 0.4
+    assert client.get("/v1/budget?user=web:other", headers=AUTH).json()["you_usd"] == 0.0
+    priced = {m["name"]: m for m in client.get("/v1/models?brief_chars=400", headers=AUTH).json()["models"]}
+    assert priced["claude-opus-5.5"]["this_brief_usd"] == round((450 * 4 + 800 * 20) / 1e6, 6)
     ms = {m["name"]: m for m in client.get("/v1/models", headers=AUTH).json()["models"]}
     assert ms["claude-opus-5.5"]["typical"] == {"output_tokens": 800, "seconds": 11.2, "answers": 1}
 

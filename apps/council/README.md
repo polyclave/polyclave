@@ -50,7 +50,19 @@ Since Phase 7.1 step 2 the catalog service ([`apps/catalog`](../catalog/)) owns 
 
 | Endpoint | What it does |
 | --- | --- |
-| `POST /v1/estimate` | `{brief_chars, folder_id, user}`: the catalog's estimate for the seats a brief in that folder would reach |
+| `POST /v1/estimate` | `{brief_chars, folder_id, user, seats?, clerk?}`: the catalog's estimate for the seats a brief in that folder would reach, or for the seats and models picked; with `folder` (its path, roles allowed, zero-retention) |
+
+## Seats and models picked on the brief page
+
+Since Phase 7.1 step 3a `POST /v1/runs` takes `seats: [{role, model}]` and `clerk: {model}`. Without them the folder's default seats and the models in `council.yaml` answer, as before (the workspace always works this way).
+
+- **Roles** must be the council's, each once, and allowed by the folder's rules (403 otherwise).
+- **Models** must be ones the catalog lists (400 otherwise). In a zero-retention folder every picked model and the clerk's must keep nothing, by the catalog's data terms (403).
+- **Budget:** a pick whose typical cost is more than is left this month is refused (402).
+- **If the catalog cannot be reached,** a pick of the default models still runs; any other model is refused (503), because it cannot be checked.
+- **The record** keeps the models in `rules.models` (role to model), `rules.clerk_model` and `rules.chosen`; each seat's answer names its model and what its provider keeps. A follow-up on the brief page starts with the same seats and models.
+
+`council.yaml` gains `job` per seat: its work in a few words, shown on the brief page.
 
 `GET /v1/seats` also gives the answer limits (`limits.seat_max_tokens`, `limits.clerk_max_tokens`).
 

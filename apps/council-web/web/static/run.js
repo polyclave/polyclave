@@ -148,7 +148,8 @@ document.addEventListener('DOMContentLoaded', () => {
       r = await fetch('/api/runs', {
         method: 'POST', credentials: 'same-origin', signal: ctrl.signal,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ brief: saved.brief, followUpOf: saved.followUpOf || null, folder_id: saved.folder_id || null, tags: saved.tags || [] }),
+        body: JSON.stringify({ brief: saved.brief, followUpOf: saved.followUpOf || null, folder_id: saved.folder_id || null, tags: saved.tags || [],
+          seats: saved.seats || undefined, clerk: saved.clerk || undefined }),
       });
     } catch (e) { if (!ctrl.signal.aborted) fail('Could not reach the council: ' + e.message); return; }
     if (r.status === 401) { location.href = '/login?next=/'; return; }
@@ -179,7 +180,9 @@ document.addEventListener('DOMContentLoaded', () => {
           else if (ev === 'clerk') onClerk(val);
           else if (ev === 'structure') onStructure(val);
           else if (ev === 'done') onDone(val);
-          else if (ev === 'error') fail(val.status === 429 ? 'The council is busy with other runs. Try again in a minute.' : 'The council stopped: ' + val.detail);
+          else if (ev === 'error') fail(val.status === 429 ? 'The council is busy with other runs. Try again in a minute.'
+            : val.status === 402 ? 'Not enough budget left this month: ' + val.detail.replace(/^not enough budget left this month: /, '')
+              : 'The council stopped: ' + val.detail);
           $('cost').textContent = PC.money(cost);
         }
       }

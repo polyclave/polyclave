@@ -30,7 +30,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from .rules import HISTORY, Refused, estimate, keeps_label, keeps_nothing, typical
+from .rules import HISTORY, Refused, estimate, keeps_label, keeps_nothing, seat_about, typical
 
 log = logging.getLogger("catalog")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -157,10 +157,12 @@ class Store:
             await c.commit()
         return True
 
-    async def spent_this_month(self) -> float:
+    async def spent_this_month(self, user: str | None = None) -> float:
+        """What the council's runs cost this calendar month (UTC): all of them, or one person's."""
+        q = ("SELECT coalesce(sum(cost_usd), 0) FROM runs"
+             " WHERE at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'")
         async with await self.conn() as c:
-            cur = await c.execute("SELECT coalesce(sum(cost_usd), 0) FROM runs"
-                                  " WHERE at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'")
+            cur = await c.execute(q + (" AND user_ref = %s" if user else ""), (user,) if user else ())
             return float((await cur.fetchone())[0])
 
 
@@ -239,11 +241,14 @@ class Catalog:
             raise RuntimeError("the gateway listed no models")
         return await self.store.put_models(rows)
 
-    async def budget(self) -> dict[str, Any]:
+    async def budget(self, user: str | None = None) -> dict[str, Any]:
         spent = await self.store.spent_this_month()
-        return {"limit_usd": self.s.budget_usd, "spent_usd": round(spent, 4),
-                "left_usd": round(max(0.0, self.s.budget_usd - spent), 4),
-                "month": datetime.now(timezone.utc).strftime("%Y-%m")}
+        out = {"limit_usd": self.s.budget_usd, "spent_usd": round(spent, 4),
+               "left_usd": round(max(0.0, self.s.budget_usd - spent), 4),
+               "month": datetime.now(timezone.utc).strftime("%Y-%m")}
+        if user:
+            out["you_usd"] = round(await self.store.spent_this_month(user), 4)
+        return out
 
 
 async def keep_fresh(cat: Catalog, every: float = REFRESH_SECONDS) -> None:
@@ -311,13 +316,17 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         return {"status": "ok", "version": VERSION}
 
     @app.get("/v1/models")
-    async def models(request: Request, all: bool = False):
+    async def models(request: Request, all: bool = False, brief_chars: int | None = None):
         """The models a seat can use: maker, price per 1M tokens, what the provider keeps, typical
-        answer. The clerk's model is marked (seat "clerk"). Inactive ones only with ?all=true."""
+        answer. The clerk's model is marked (seat "clerk"). Inactive ones only with ?all=true. With
+        ?brief_chars=N each also says what one seat on it typically costs for that brief."""
         authorize(request)
         ms = await cat().store.models()
         out = [{k: m[k] for k in ("name", "maker", "seat", "keeps", "keeps_nothing", "usd_in", "usd_out", "active",
                                   "typical")} for m in ms.values() if all or m["active"]]
+        if brief_chars is not None:
+            for m in out:
+                m["this_brief_usd"] = seat_about(ms[m["name"]], min(max(0, brief_chars), 1_000_000))
         out.sort(key=lambda m: (m["seat"] == "clerk", m["seat"] or "~", m["name"]))
         return {"models": out}
 
@@ -330,9 +339,10 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
             raise HTTPException(502, f"the gateway did not list its models ({type(e).__name__})")
 
     @app.get("/v1/budget")
-    async def budget(request: Request):
+    async def budget(request: Request, user: str | None = None):
+        """The month's limit, spent and left; with ?user= also what that person's runs cost."""
         authorize(request)
-        return await cat().budget()
+        return await cat().budget(user[:120] if user else None)
 
     @app.post("/v1/estimate")
     async def estimate_run(request: Request):

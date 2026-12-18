@@ -70,6 +70,8 @@ def test_library_end_to_end(client):
     t = next(f for f in lib["folders"] if f["name"] == "Tensor")
     assert t["color"] == "graphite" and t["total"] == 1 and t["month_runs"] == 1 and t["latest"]["verdict"] == "Hold 102%"
     assert lib["month"]["runs"] == 3 and lib["tags"][0] == {"tag": "patents", "count": 3}
+    assert lib["yours"] == {"records": 2, "folders": 3}
+    assert client.get("/v1/library", headers=AUTH, params=ana).json()["yours"] == {"records": 1, "folders": 0}
 
     sel = lambda **q: client.get("/v1/selection", headers=AUTH, params={**mars, **q}).json()
     assert sel(folder=top) == {"ids": [a]}

@@ -71,6 +71,7 @@ def make(monkeypatch, roles=("workspace-user",)):
         if req.url.host == "catalog":
             assert req.headers["authorization"] == "Bearer catalog-key"
             seen["catalog"].append((req.method, req.url.path))
+            seen["catalog"].append(("user", req.url.params.get("user")))
             return httpx.Response(200, json={"left_usd": 61.4} if req.url.path == "/v1/budget" else {"models": []})
         if req.url.host == "library":
             assert req.headers["authorization"] == "Bearer library-key"
@@ -195,10 +196,16 @@ def test_folder_calls_carry_the_signed_in_person_and_changes_need_this_site(monk
     assert (method, path, who) == ("POST", "/v1/folders", "web:raj")
     # the catalog's models and budget; an estimate goes through the council, the person from the session
     assert client.get("/api/budget").json() == {"left_usd": 61.4}
+    assert ("user", "web:raj") in seen["catalog"]
     assert client.get("/api/models").json() == {"models": []}
     got = client.post("/api/estimate", json={"brief_chars": 900, "user": "web:someone-else"},
                       headers={"origin": PUBLIC}).json()["got"]
     assert got == {"brief_chars": 900, "folder_id": None, "user": "web:raj"}
+    got = client.post("/api/estimate", json={"brief_chars": 9, "seats": [{"role": "A", "model": "m"}, {"role": "B"}, "x"],
+                                             "clerk": {"model": "c"}}, headers={"origin": PUBLIC}).json()["got"]
+    assert got["seats"] == [{"role": "A", "model": "m"}] and got["clerk"] == {"model": "c"}
+    me = client.get("/api/me").json()
+    assert me["account_url"].endswith("/account") and me["session_ends"] and "passkey" in me
     assert client.post("/api/estimate", json={"brief_chars": 9}).status_code == 403  # another site
     # a list: the library's selection, the council's summaries, only records the library places
     listed = client.get("/api/runs?folder=all").json()["runs"]

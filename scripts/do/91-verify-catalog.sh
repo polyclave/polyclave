@@ -6,7 +6,8 @@
 #   platform/charts/models/values.yaml (one place for each setting)
 # - The month's budget is the council's limit; the council has reported its runs (typical answers
 #   and this month's spend come from them)
-# - An estimate before convening: about, at most, time, and whether it fits the budget
+# - An estimate before convening: about, at most, time, and whether it fits the budget; and for
+#   seats and models picked on the brief page (Phase 7.1 step 3a); an unknown model is refused
 # - Each service takes only its own key; the front end's new API needs a session
 # Calls no model and costs nothing. Prints counts and prices only.
 set -euo pipefail
@@ -97,6 +98,14 @@ try:
     res["estimateStatus"] = st
     res["estimate"] = st == 200 and 0 < e["about_usd"] <= e["max_usd"] and e["seconds"] > 0 and len(e["seats"]) >= 1
     res["fits"] = bool(e and e["fits"])
+    # a pick from the brief page: two seats, each on the cheapest model that keeps nothing
+    cheap = sorted((m for m in ms.values() if m["keeps_nothing"] and m["seat"] != "clerk"), key=lambda m: m["usd_out"])[0]["name"]
+    seats = call("council", "GET", "/v1/seats")[1]["seats"][:2]
+    st, p = call("council", "POST", "/v1/estimate", {"brief_chars": 2000, "seats": [{"role": x["role"], "model": cheap} for x in seats]})
+    res["picked"] = st == 200 and [x["model"] for x in p["seats"]] == [cheap, cheap] and p["about_usd"] < e["about_usd"]
+    res["pickedModel"] = cheap
+    st, _ = call("council", "POST", "/v1/estimate", {"brief_chars": 10, "seats": [{"role": seats[0]["role"], "model": "no-such-model"}]})
+    res["unknown"] = st == 400
     res["about"], res["max"], res["seconds"] = (e["about_usd"], e["max_usd"], e["seconds"]) if e else (None, None, None)
 except Exception as ex:  # report which step stopped, never content
     res["error"] = type(ex).__name__
@@ -128,6 +137,8 @@ check(r.get("estimate") is True, f"an estimate for a 2,000-character brief: abou
       f"at most ${r.get('max')}, about {r.get('seconds')} s"
       + ("" if r.get("estimate") else f" (the council answered HTTP {r.get('estimateStatus')})"))
 check(r.get("fits") is True, "it fits what is left of the month's budget")
+check(r.get("picked") is True, f"a pick from the brief page: two seats on {r.get('pickedModel')} cost less than the whole council")
+check(r.get("unknown") is True, "a model the catalog does not know is refused (400)")
 sys.exit(1 if bad else 0)
 PY
 
