@@ -2,7 +2,7 @@
 
 import pytest
 
-from library.rules import (Refused, can_file, can_see, chain, clean_tags, constraints, folder_settings, merge_tags)
+from library.rules import (Refused, can_file, clean_preferences, can_see, chain, clean_tags, constraints, folder_settings, merge_tags)
 
 
 def tree(**over):
@@ -49,3 +49,12 @@ def test_settings_and_tags():
             folder_settings(bad)
     assert clean_tags([" stable  coin ", "Stable coin", "<b>", "q3"]) == ["stable coin", "b", "q3"]
     assert merge_tags(["a", "B"], ["b", "c"], ["A"]) == ["B", "c"]
+
+
+def test_preferences_rules():
+    assert clean_preferences({}) == {"density": "compact", "theme": "light"}
+    assert clean_preferences({"theme": "system"}, {"density": "comfortable", "theme": "dark"}) == \
+        {"density": "comfortable", "theme": "system"}
+    for bad in ({"theme": "Dark"}, {"density": None}, {"x": 1}):
+        with pytest.raises(Refused):
+            clean_preferences(bad)

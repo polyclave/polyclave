@@ -234,6 +234,38 @@ PC.councilsDialog = async () => {
   dlg.showModal();
 };
 
+// The person's look (Phase 7.2): density and theme. The page changes at once; the library keeps the
+// choice so it follows the person to any computer. If saving fails, the page goes back.
+PC.lookControls = () => {
+  const html = document.documentElement;
+  const why = PC.el('span', { class: 'why' });
+  const say = () => {
+    why.textContent = html.dataset.density === 'comfortable'
+      ? 'Larger type and cards, as before. Phones always use this.'
+      : 'Smaller headings and rows: more on one screen.';
+  };
+  const group = (key, label, options) => {
+    const box = PC.el('div', { class: 'seg', role: 'radiogroup', 'aria-label': label });
+    const mark = () => box.querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.v === html.dataset[key])));
+    for (const [v, text] of options) {
+      box.append(PC.el('button', { type: 'button', role: 'radio', 'data-v': v, onclick: async () => {
+        const before = html.dataset[key];
+        if (before === v) return;
+        window.PCLook.set({ [key]: v }); mark(); say();
+        try { await PC.api('/api/preferences', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [key]: v }) }); }
+        catch (e) { window.PCLook.set({ [key]: before }); mark(); why.textContent = 'Not saved: ' + e.message; }
+      } }, text));
+    }
+    mark();
+    return PC.el('div', {}, PC.el('span', { class: 'k', text: label }), box);
+  };
+  say();
+  return PC.el('div', { class: 'look' },
+    group('density', 'Density', [['compact', 'Compact'], ['comfortable', 'Comfortable']]),
+    group('theme', 'Theme', [['light', 'Light'], ['dark', 'Dark'], ['system', 'Match system']]),
+    PC.el('div', {}, why));
+};
+
 // The account menu under the initials (Phase 7.1): who is signed in and how, their decisions,
 // this month's cost and folders, when the session ends, their account page, shortcuts, sign-out.
 PC.accountMenu = async (menu, me) => {
@@ -252,6 +284,7 @@ PC.accountMenu = async (menu, me) => {
       me.admin ? PC.el('span', { class: 'adm', text: 'Platform administrator' }) : null,
       me.passkey ? PC.el('span', { text: 'Signed in with a passkey' }) : null),
     nums,
+    window.PCLook && document.documentElement.dataset.theme ? PC.lookControls() : null,
     PC.el('div', { class: 'line' }, PC.el('span', { text: 'Your default council' }), PC.el('b', { id: 'acct-default', text: '…' })),
     PC.el('div', { class: 'line' }, PC.el('span', { text: 'Session ends' }),
       PC.el('b', { text: `${ends.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })} (${me.session_hours} hours from sign-in)` })),

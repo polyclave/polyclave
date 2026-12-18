@@ -20,7 +20,7 @@ pytestmark = pytest.mark.skipif(not DB, reason="set LIBRARY_TEST_DATABASE_URL to
 def client():
     import psycopg
     with psycopg.connect(DB, autocommit=True) as conn:
-        conn.execute("DROP TABLE IF EXISTS councils, drafts, placements, folders CASCADE")
+        conn.execute("DROP TABLE IF EXISTS preferences, councils, drafts, placements, folders CASCADE")
     s = library_app.Settings.__new__(library_app.Settings)
     s.api_key, s.database_url = KEY, DB
     with TestClient(library_app.create_app(settings=s)) as c:
@@ -156,3 +156,17 @@ def test_saved_councils(client):
     assert client.delete(f"/v1/councils/{a['id']}", headers=AUTH, params=ana).status_code == 404
     assert client.delete(f"/v1/councils/{a['id']}", headers=AUTH, params=mars).status_code == 200
     assert [c["name"] for c in client.get("/v1/councils", headers=AUTH, params=mars).json()["councils"]] == ["Quick check"]
+
+
+def test_preferences(client):
+    mars, ana = {"user": "web:mars"}, {"user": "web:ana"}
+    assert client.get("/v1/preferences", headers=AUTH, params=mars).json() == {"density": "compact", "theme": "light", "saved": False}
+    assert client.put("/v1/preferences", headers=AUTH, params=mars, json={"theme": "dark"}).json() == \
+        {"density": "compact", "theme": "dark", "saved": True}
+    assert client.put("/v1/preferences", headers=AUTH, params=mars, json={"density": "comfortable"}).json()["theme"] == "dark"
+    assert client.get("/v1/preferences", headers=AUTH, params=mars).json() == {"density": "comfortable", "theme": "dark", "saved": True}
+    assert client.get("/v1/preferences", headers=AUTH, params=ana).json()["saved"] is False   # one person's look only
+    for bad in ({"theme": "blue"}, {"density": "tiny"}, {"font": "big"}, ["dark"]):
+        assert client.put("/v1/preferences", headers=AUTH, params=mars, json=bad).status_code == 400
+    assert client.get("/v1/preferences", headers=AUTH).status_code in (400, 401, 403)          # no person
+    assert client.get("/v1/preferences", params=mars).status_code == 401                         # no key

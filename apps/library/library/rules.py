@@ -11,6 +11,8 @@ it sets. Tested on their own (tests/test_rules.py).
 - Only a folder's owner changes its settings. In a confidential folder (or below one), only the
   owner files records, moves records out, or makes folders inside it.
 - Only a record's author moves it from where everyone sees it into a private folder.
+- Each person has a density (compact, the default, or comfortable) and a theme (light, the
+  default, dark, or system to follow the device); only that person reads or changes them.
 """
 
 from __future__ import annotations
@@ -201,4 +203,30 @@ def clean_council(body: dict, current: dict | None = None) -> dict:
     out["seats"] = clean
     clerk = body.get("clerk_model", cur.get("clerk_model"))
     out["clerk_model"] = clerk.strip()[:120] if isinstance(clerk, str) and clerk.strip() else None
+    return out
+
+
+# ---- the person's look (Phase 7.2): density and theme, private to them
+
+DENSITIES = ("compact", "comfortable")
+THEMES = ("light", "dark", "system")
+DEFAULT_PREFERENCES = {"density": "compact", "theme": "light"}
+
+
+def clean_preferences(body: dict, current: dict | None = None) -> dict:
+    """The person's density and theme after a change; a key left out keeps its value."""
+    if not isinstance(body, dict):
+        raise Refused(400, "send density and theme as a JSON object")
+    unknown = set(body) - {"density", "theme"}
+    if unknown:
+        raise Refused(400, "only density and theme can be set")
+    out = dict(current or DEFAULT_PREFERENCES)
+    if "density" in body:
+        if body["density"] not in DENSITIES:
+            raise Refused(400, "density is compact or comfortable")
+        out["density"] = body["density"]
+    if "theme" in body:
+        if body["theme"] not in THEMES:
+            raise Refused(400, "theme is light, dark or system")
+        out["theme"] = body["theme"]
     return out

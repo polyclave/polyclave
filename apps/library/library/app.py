@@ -1,6 +1,7 @@
 """Polyclave library service: folders, their rules, where each decision record sits (its folder,
 tags and archive state), and saved briefs. Phase 7.1 step 1, ADR 0022: the library owns this
 business logic and its own database; the council service owns the runs and the records' content.
+Phase 7.2 adds each person's look: density and theme.
 
 Internal only. Callers hold LIBRARY_API_KEY (the council front end and the council service) and
 say who the person is with ?user= (web:<username>, set from the signed-in session, never by the
@@ -20,8 +21,8 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from .rules import (FOLDER_COLORS, MAX_COUNCILS, MAX_DEPTH, Refused, can_file, can_see, chain, clean_council,
-                    clean_tags, confidential_owner, constraints, everyone_sees, folder_settings, ids_of, is_archived, merge_tags)
+from .rules import (DEFAULT_PREFERENCES, FOLDER_COLORS, MAX_COUNCILS, MAX_DEPTH, Refused, can_file, can_see, chain, clean_council,
+                    clean_preferences, clean_tags, confidential_owner, constraints, everyone_sees, folder_settings, ids_of, is_archived, merge_tags)
 
 log = logging.getLogger("library")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -81,6 +82,13 @@ CREATE TABLE IF NOT EXISTS councils (
   UNIQUE (owner, name)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS councils_one_default ON councils (owner) WHERE is_default;
+-- each person's look (Phase 7.2): compact or comfortable, light, dark or system
+CREATE TABLE IF NOT EXISTS preferences (
+  owner       text PRIMARY KEY,
+  density     text NOT NULL DEFAULT 'compact' CHECK (density IN ('compact', 'comfortable')),
+  theme       text NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark', 'system')),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
 """
 
 
@@ -564,6 +572,29 @@ async def delete_council(store: Store, user: str, cid: str) -> None:
         raise Refused(404, "no such council")
 
 
+# ---- the person's look (Phase 7.2)
+
+async def get_preferences(store: Store, user: str) -> dict[str, Any]:
+    async with await store.conn() as c:
+        cur = await c.execute("SELECT density, theme FROM preferences WHERE owner=%s", (user,))
+        row = await cur.fetchone()
+    if not row:
+        return {**DEFAULT_PREFERENCES, "saved": False}
+    return {"density": row[0], "theme": row[1], "saved": True}
+
+
+async def set_preferences(store: Store, user: str, body: dict[str, Any]) -> dict[str, Any]:
+    now = await get_preferences(store, user)
+    v = clean_preferences(body, {"density": now["density"], "theme": now["theme"]})
+    async with await store.conn() as c:
+        await c.execute("INSERT INTO preferences (owner, density, theme) VALUES (%s, %s, %s)"
+                        " ON CONFLICT (owner) DO UPDATE SET density=EXCLUDED.density, theme=EXCLUDED.theme,"
+                        " updated_at=now()", (user, v["density"], v["theme"]))
+        await c.commit()
+    log.info("look changed: density=%s theme=%s", v["density"], v["theme"])
+    return {**v, "saved": True}
+
+
 def create_app(settings: Settings | None = None, store: Store | None = None) -> FastAPI:
     state: dict[str, Any] = {}
 
@@ -716,6 +747,18 @@ def create_app(settings: Settings | None = None, store: Store | None = None) -> 
         authorize(request)
         await delete_council(lib().store, need(user), cid)
         return {"deleted": cid}
+
+    @app.get("/v1/preferences")
+    async def preferences(request: Request, user: str | None = None):
+        """The person's density and theme (compact and light until they choose)."""
+        authorize(request)
+        return await get_preferences(lib().store, need(user))
+
+    @app.put("/v1/preferences")
+    async def change_preferences(request: Request, user: str | None = None):
+        """Change density, theme or both; a key left out keeps its value."""
+        authorize(request)
+        return await set_preferences(lib().store, need(user), await obj(request))
 
     return app
 
