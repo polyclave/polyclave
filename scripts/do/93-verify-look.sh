@@ -10,6 +10,8 @@
 # - The compact records list (Phase 7.2 step 2): the council's summaries say how each council
 #   worked and how far the person's calls have got (counts only), and the list page carries its
 #   folder rail and preview pane
+# - The compact brief page and live session (step 3): the council device, the progress line and
+#   the events log are on the pages
 # - The test runs from inside the front end's pod, with the keys it already holds
 # Calls no model and costs nothing. Prints checks only: no keys, no cookies.
 set -euo pipefail
@@ -107,6 +109,7 @@ try:
     lib("PUT", ME, {"density": "compact", "theme": "light"})
     t = page("/folders/all")
     res["compactList"] = all(x in t for x in ('id="rail"', 'id="preview"', 'id="keyline"')) and 'id="estcard"' in page("/records/" + ids[0])
+    res["compactRun"] = 'id="device"' in page("/new") and all(x in page("/run") for x in ('id="steps"', 'id="events"', 'id="estrun"'))
     code, got = lib("PUT", ME, {"density": "compact", "theme": "light"})
     res["reset"] = code == 200 and got["density"] == "compact" and got["theme"] == "light"
 except Exception as e:  # which step stopped, never content
@@ -136,6 +139,7 @@ checks = [
     ("private", "one person's change leaves another person's look as it was"),
     ("summaries", "the council's summaries carry the scenario, the points and the calls made (counts only)"),
     ("compactList", "the records list has its folder rail and preview pane; the record its estimate bars"),
+    ("compactRun", "the brief page has the council device; the live session its progress line, events and estimate bars"),
     ("reset", "the test identity is back to compact and light"),
 ]
 bad = 0
@@ -153,6 +157,7 @@ echo "    1. https://council.$PC_DOMAIN : click your initials; Density and Theme
 echo "    2. Pick Dark, then Comfortable: the page changes at once. Reload: it stays."
 echo "    3. Open the site in another browser: the same look. Pick Match system and switch the device's theme."
 echo "    4. Compact: a folder shows the folders on the left, the records as rows and a preview; J and K move, Enter opens."
+echo "    5. Compact: a new brief shows the council in the middle; a live session shows each seat as a panel, with an events log."
 echo
 if [ "$FAILED" -eq 0 ]; then
   echo "Look exit test: PASS"
