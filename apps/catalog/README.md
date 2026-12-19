@@ -13,11 +13,11 @@ It has no public address. Only the council service and the council front end cal
 | `Dockerfile` | Image `ghcr.io/polyclave/catalog:<VERSION>`, built from our mirrored Python image, non-root |
 | `VERSION` | The image version. Bump it to publish a new image: CI never overwrites a published version |
 
-The deployment is `platform/charts/catalog`; its secret `catalog-env` (its key, its gateway key and its database address) is written by `scripts/do/61-write-secrets.sh`.
+The deployment is `deploy/charts/catalog`; its secret `catalog-env` (its key, its gateway key and its database address) is written by `scripts/do/61-write-secrets.sh`.
 
 ## Where its facts come from
 
-- **Models, prices, makers and data terms** come from the model gateway (`GET /model/info`), which is built from `platform/charts/models/values.yaml`. That file stays the one place for them. The catalog reads the list on start and every 10 minutes and keeps a copy, so it answers while the gateway restarts. A model that leaves the gateway is kept as inactive, so old records still name it. The catalog calls the gateway with its own key (`catalog` in `appKeys`), which calls no model.
+- **Models, prices, makers and data terms** come from the model gateway (`GET /model/info`), which is built from `platform/charts/models/values.yaml` in k8or-platform. That file stays the one place for them. The catalog reads the list on start and every 10 minutes and keeps a copy, so it answers while the gateway restarts. A model that leaves the gateway is kept as inactive, so old records still name it. The catalog calls the gateway with its own key (`catalog` in `appKeys`), which calls no model.
 - **Typical answers**: after each run the council reports the run's cost and, for each answer, the model, its tokens and seconds, and whether it answered. Never text. A model's typical answer is the median of its last 50 answers; with no history yet, 1,200 tokens and 15 seconds.
 - **Budget**: `CATALOG_BUDGET_USD` (`budgetUsd` in the chart), the same figure as the council key's `maxUsd` in the models chart, less what the council's runs cost this calendar month (UTC).
 

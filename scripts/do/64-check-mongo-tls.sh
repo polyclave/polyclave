@@ -21,7 +21,7 @@ HOST="$(doctl databases connection "$ID" --private --format Host --no-header)"
 [[ "$HOST" == private-* ]] || die "no private host for $MONGO_NAME (got: ${HOST:-nothing})."
 ok "private host $HOST"
 
-IMAGE="ghcr.io/polyclave/mirror/librechat-ai/librechat:$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["image"]["tag"])' "$REPO_DIR/platform/values/librechat.yaml")"
+IMAGE="ghcr.io/polyclave/mirror/librechat-ai/librechat:$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["image"]["tag"])' "$REPO_DIR/deploy/values/librechat.yaml")"
 say "Connecting from inside the cluster with TLS verification on"
 echo "    (pulls $IMAGE the first time: up to 2 minutes)"
 kubectl -n default delete pod mongo-tls-check --ignore-not-found >/dev/null 2>&1

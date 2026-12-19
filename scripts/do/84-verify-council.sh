@@ -18,7 +18,7 @@ use_cluster
 FAILED=0
 NS=council
 VERSION="$(cat "$REPO_DIR/apps/council/VERSION")"
-SEATS="$(python3 -c 'import sys,yaml; print(len(yaml.safe_load(open(sys.argv[1]))["seats"]))' "$REPO_DIR/platform/charts/council/files/council.yaml")"
+SEATS="$(python3 -c 'import sys,yaml; print(len(yaml.safe_load(open(sys.argv[1]))["seats"]))' "$REPO_DIR/deploy/charts/council/files/council.yaml")"
 TEST_USER="polyclave-exit-test"
 
 # from_workspace: runs Node.js inside the LibreChat pod, the council's only caller

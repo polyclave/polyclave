@@ -36,9 +36,10 @@ need_cmd() { command -v "$1" >/dev/null 2>&1 || die "$1 not found. See scripts/d
 timer() { printf '\r    %s ... %02d:%02d ' "$1" $(($2 / 60)) $(($2 % 60)); }
 
 load_versions() {
-  [ -f "$REPO_DIR/versions.lock" ] || die "versions.lock not found in $REPO_DIR"
+  # the platform's pinned tool versions (k8or-platform versions.lock)
+  [ -f "$PLATFORM_DIR/versions.lock" ] || die "versions.lock not found in $PLATFORM_DIR (is k8or-platform cloned next to this repository?)"
   # shellcheck disable=SC1091
-  . "$REPO_DIR/versions.lock"
+  . "$PLATFORM_DIR/versions.lock"
 }
 
 # Loads ~/.polyclave/do.env and exports what the tools expect.

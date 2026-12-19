@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 61-write-secrets.sh  [CHANGES REPO FILES, READ-ONLY elsewhere]
-# Writes the platform's secrets for DigitalOcean as encrypted files in platform/secrets/do/,
+# Writes the platform's secrets for DigitalOcean as encrypted files in deploy/do/secrets/,
 # ready to commit. Each file is a SopsSecret that sops-secrets-operator turns into Kubernetes
 # Secrets inside the cluster. Never prints a secret value.
 #   do-dns-token          DO_DNS_TOKEN from do.env, for external-dns and cert-manager
@@ -60,7 +60,7 @@ ok "read outputs of the cluster stack"
 
 cat <<EOF
 
-This will CHANGE files in the repo: create or update platform/secrets/do/*.sops.yaml
+This will CHANGE files in the repo: create or update deploy/do/secrets/*.sops.yaml
 (encrypted; commit them on your branch). Nothing in the cluster or the cloud changes.
 EOF
 confirm "Write the encrypted secrets?" || { echo "Aborted, nothing changed."; exit 0; }
@@ -69,7 +69,7 @@ cd "$REPO_DIR"
 TOFU_JSON="$TOFU_JSON" python3 - <<'PY'
 import json, os, secrets, string, subprocess, sys, tempfile, yaml
 
-out_dir = "platform/secrets/do"
+out_dir = "deploy/do/secrets"
 os.makedirs(out_dir, exist_ok=True)
 tofu = json.load(open(os.environ["TOFU_JSON"]))
 
@@ -283,7 +283,7 @@ PY
 
 say "Checking that no value is stored in plain text"
 bad=0
-for f in platform/secrets/do/*.sops.yaml; do
+for f in deploy/do/secrets/*.sops.yaml; do
   python3 - "$f" <<'PY' || bad=1
 import sys, yaml
 doc = yaml.safe_load(open(sys.argv[1]))
@@ -300,7 +300,7 @@ done
 cat <<EOF
 
 Commit on your branch:
-  git add .sops.yaml platform/secrets/do
+  git add .sops.yaml deploy/do/secrets
   git commit -m "Encrypted secrets"
   git push
 Then, in k8or-platform: bash scripts/do/42-deploy-platform.sh

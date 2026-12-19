@@ -4,7 +4,7 @@
 # 1. Makes an SSH key for it once: ~/.polyclave/website-deploy-key (chmod 600). Kept on later runs.
 # 2. Adds its public half to the website repository on GitHub as a read-only deploy key,
 #    unless that key is already there.
-# 3. Writes platform/secrets/do/argocd-repo-website.sops.yaml (encrypted), the repository secret
+# 3. Writes deploy/do/secrets/argocd-repo-website.sops.yaml (encrypted), the repository secret
 #    Argo CD reads; sops-secrets-operator decrypts it in the cluster. Rewritten only when it changes.
 # Never prints the private key. Safe to run again: a second run changes nothing.
 # To replace the key on purpose: remove the deploy key on GitHub and the two key files, then run again.
@@ -24,10 +24,10 @@ export SOPS_AGE_KEY_FILE="$PC_HOME/age.key"
 URL="$(apps_value website.repoURL)"
 case "$URL" in
   git@github.com:*.git) REPO="${URL#git@github.com:}"; REPO="${REPO%.git}" ;;
-  *) die "website.repoURL in platform/apps/values.yaml must look like git@github.com:<owner>/<name>.git (it is $URL)" ;;
+  *) die "website.repoURL in deploy/apps/values.yaml must look like git@github.com:<owner>/<name>.git (it is $URL)" ;;
 esac
 KEY="$PC_HOME/website-deploy-key"
-OUT="platform/secrets/do/argocd-repo-website.sops.yaml"
+OUT="deploy/do/secrets/argocd-repo-website.sops.yaml"
 TITLE="argocd (read-only)"
 
 say "Checking (read-only)"

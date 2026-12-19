@@ -13,7 +13,7 @@ It has no public address. Only the council service and the council front end cal
 | `Dockerfile` | Image `ghcr.io/polyclave/library:<VERSION>`, built from our mirrored Python image, non-root |
 | `VERSION` | The image version. Bump it to publish a new image: CI never overwrites a published version |
 
-The deployment is `platform/charts/library`; its secret `library-env` (key and database address) is written by `scripts/do/61-write-secrets.sh`.
+The deployment is `deploy/charts/library`; its secret `library-env` (key and database address) is written by `scripts/do/61-write-secrets.sh`.
 
 ## The rules
 

@@ -3,7 +3,7 @@
 # Phase 7.1 step 2 exit test: the catalog service (ADR 0022).
 # - The catalog, the council service and the front end run from our images (VERSION files)
 # - The catalog reads every model from the gateway, with the prices, makers and data terms in
-#   platform/charts/models/values.yaml (one place for each setting)
+#   k8or-platform platform/charts/models/values.yaml (one place for each setting)
 # - The month's budget is the council's limit; the council has reported its runs (typical answers
 #   and this month's spend come from them)
 # - An estimate before convening: about, at most, time, and whether it fits the budget; and for
@@ -128,7 +128,7 @@ if "error" in r:
 check(r.get("ownKey") is True, "the catalog refuses the council's key (each service has its own)")
 check(r.get("refresh") is True, f"the catalog read {r.get('refreshCount')} models from the gateway "
       "(if 0 or an error: run 82-gateway-keys.sh in k8or-platform, the catalog's gateway key is new)")
-check(r.get("models") is True, "makers, prices and data terms match platform/charts/models/values.yaml"
+check(r.get("models") is True, "makers, prices and data terms match k8or-platform platform/charts/models/values.yaml"
       + (f" (not: {', '.join(r.get('modelsBad') or [])})" if r.get("modelsBad") else ""))
 check(r.get("budget") is True, f"the budget is the council's limit; spent this month ${r.get('spent')}")
 check((r.get("typical") or 0) >= 1, f"typical answers known for {r.get('typical')} model(s), from the council's reports"

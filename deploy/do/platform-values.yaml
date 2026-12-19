@@ -12,11 +12,11 @@ deployment:
     org: polyclave                         # ghcr.io/polyclave/charts and ghcr.io/polyclave/mirror
     images: mirror/images.txt              # Polyclave's own upstream images
     charts: deploy/apps/values.yaml        # Polyclave's own chart pins (the chat app)
-    values: platform/values                # its values for those charts
+    values: deploy/values                  # its values for those charts
     localCharts:                           # Polyclave's own charts, rendered to find their images
-      - platform/charts/council
-      - platform/charts/council-web
-      - platform/charts/workspace
+      - deploy/charts/council
+      - deploy/charts/council-web
+      - deploy/charts/workspace
 
 cloud: do
 domain: polyclave.com
@@ -27,7 +27,7 @@ argocdLocalAdmin: false
 secrets:
   repoURL: https://github.com/polyclave/polyclave.git
   revision: main            # set by the deployment to the branch being deployed
-  path: platform/secrets/do
+  path: deploy/do/secrets
 
 # Polyclave itself: one app of apps, from this repository
 applications:

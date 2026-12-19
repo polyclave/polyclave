@@ -140,7 +140,7 @@ sys.exit(bad)
 PY
 
 say "Model gateway"
-ALIAS=librechat   # appKeys in platform/charts/models/values.yaml
+ALIAS=librechat   # appKeys in k8or-platform platform/charts/models/values.yaml
 KEY_HASH="$(kubectl -n "$NS" get secret librechat-credentials-env -o jsonpath='{.data.POLYCLAVE_GATEWAY_KEY}' | base64 -d \
   | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.read().encode()).hexdigest())')"
 export KEY_HASH ALIAS

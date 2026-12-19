@@ -2,6 +2,6 @@
 # age public key. Only the values under data and stringData are encrypted, so names and
 # structure stay readable in reviews. The private key is never in Git (scripts/do/60-setup-sops.sh).
 creation_rules:
-  - path_regex: platform/secrets/.*\.sops\.yaml$
+  - path_regex: deploy/do/secrets/.*\.sops\.yaml$
     encrypted_regex: ^(data|stringData)$
     age: age1npf270fqknckajwgf3562j0eyfhcq5s0v6lmtffajlzmlk5ypy4qjj6pke
