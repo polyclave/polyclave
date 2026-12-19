@@ -1,0 +1,29 @@
+# Polyclave's deployment on the k8or platform, DigitalOcean (Phase 7.4).
+# The platform's root Application reads the platform's charts from k8or/k8or-platform and this
+# file as its values. Every value here is what Polyclave runs with today, so nothing in the
+# cluster is renamed or recreated.
+
+cloud: do
+domain: polyclave.com
+chartRegistry: ghcr.io/polyclave/charts
+argocdLocalAdmin: false
+
+# Polyclave's encrypted secrets stay in this repository (written by scripts/do/61-write-secrets.sh)
+secrets:
+  repoURL: https://github.com/polyclave/polyclave.git
+  revision: main            # set by the deployment to the branch being deployed
+  path: platform/secrets/do
+
+# Polyclave itself: one app of apps, from this repository
+applications:
+  - name: polyclave
+    repoURL: https://github.com/polyclave/polyclave.git
+    revision: main          # set by the deployment to the branch being deployed
+    path: deploy/apps
+    wave: "5"
+    valuesObject:
+      git:
+        revision: main      # set by the deployment to the branch being deployed
+      cloud: do
+      domain: polyclave.com
+      chartRegistry: ghcr.io/polyclave/charts

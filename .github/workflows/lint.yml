@@ -50,11 +50,13 @@ jobs:
           helm lint platform/apps platform/charts/gateway platform/charts/hello platform/charts/identity \
             platform/charts/models platform/charts/ratelimit platform/charts/workspace platform/charts/council \
             platform/charts/library platform/charts/catalog platform/charts/council-web platform/charts/cluster-console
+          helm lint deploy/apps
       - name: render and validate against Kubernetes and CRD schemas
         run: |
           curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
           mkdir -p rendered
           helm template polyclave-platform platform/apps --namespace argocd > rendered/apps.yaml
+          helm template polyclave deploy/apps --namespace argocd > rendered/polyclave-apps.yaml
           helm template gateway platform/charts/gateway --namespace polyclave-gateway > rendered/gateway.yaml
           helm template hello platform/charts/hello --namespace hello > rendered/hello.yaml
           helm template identity platform/charts/identity --namespace keycloak > rendered/identity.yaml

@@ -7,4 +7,5 @@ rules:
 # Vendored upstream manifests are kept byte for byte as published.
 ignore: |
   platform/**/templates/
+  deploy/**/templates/
   platform/vendor/

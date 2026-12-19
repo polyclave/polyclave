@@ -1,0 +1,5 @@
+apiVersion: v2
+name: polyclave-apps
+description: App of apps for Polyclave on the k8or platform, one Argo CD Application per part of Polyclave.
+type: application
+version: 0.1.0
