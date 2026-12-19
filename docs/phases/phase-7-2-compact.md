@@ -129,4 +129,4 @@ One small table in the library's database; no new service, secret or key. The ex
 
 ## Next
 
-Phase 7.3: the Tensor pack, run as a Full council in a zero-retention folder.
+Phase 7.3: the public website on the platform ([write-up](phase-7-3-website.md)); then 7.4, the Tensor pack.

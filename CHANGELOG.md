@@ -2,6 +2,23 @@
 
 Every release of the Polyclave platform, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases are numbered as in [`docs/phases/`](docs/phases/README.md): each phase of v0.2 is one release. Each entry links the phase write-up, which has the details, the decisions and the evidence. Author: Raj Mars Marni.
 
+## [v0.2.12] - 2026-12-18
+
+Phase 7.3: the public website on the platform, and signing out. [Write-up](docs/phases/phase-7-3-website.md) · [ADR 0025](adr/0025-public-website-on-the-platform.md)
+
+### Added
+- The public website at polyclave.com runs on the platform: namespace `website`, nginx from the mirror, pages in the private repository `polyclave/polyclave-website`, deployed by Argo CD on every change to its main branch with a read-only deploy key (`67-website-repo-key.sh`). Its own "not found" page for any other address; security headers on every answer; www and plain HTTP go to `https://polyclave.com/`.
+- Gateway chart 0.4.0: listeners and a certificate for the bare domain, which only the namespace `website` may use.
+- `68-website-dns.sh`: the bare domain's DNS record points at the Gateway, saved before any change; `94-verify-website.sh`, the website's exit test; ADR 0025.
+- Front-channel sign-out (identity chart 0.6.1): signing out of any app signs out of the deployment console, the cluster console, the council and the workspace at once. The workspace's sign-out address `chat.polyclave.com/polyclave-signout` is served by the hello chart.
+
+### Fixed
+- The cluster console's Log out signs out at the Gateway instead of flickering back (cluster-console chart 0.1.2).
+- After a sign-in ends, the cluster console sends the person to sign in instead of saying "Unreachable" (cluster-console chart 0.1.3).
+
+### Changed
+- `87-verify-public-pages.sh` checks every app's sign-out; hello chart 0.5.6 (About page v0.2.12).
+
 ## [v0.2.11] - 2026-12-18
 
 Phase 7.2: the compact workbench. [Write-up](docs/phases/phase-7-2-compact.md) · [ADR 0024](adr/0024-each-persons-look.md)
