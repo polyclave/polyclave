@@ -39,8 +39,8 @@ need_cmd python3
 load_versions
 load_env
 set_tofu_vars
-[ -f "$REPO_DIR/.sops.yaml" ] || die "no .sops.yaml. Run: bash scripts/do/60-setup-sops.sh"
-[ -f "$PC_HOME/age.key" ] || die "no age key at $PC_HOME/age.key. Run: bash scripts/do/60-setup-sops.sh"
+[ -f "$REPO_DIR/.sops.yaml" ] || die "no .sops.yaml. Run, in k8or-platform: bash scripts/do/60-setup-sops.sh"
+[ -f "$PC_HOME/age.key" ] || die "no age key at $PC_HOME/age.key. Run, in k8or-platform: bash scripts/do/60-setup-sops.sh"
 [ -n "${DO_DNS_TOKEN:-}" ] || die "DO_DNS_TOKEN is empty in $ENV_FILE."
 if [ -n "${DO_INFERENCE_KEY:-}" ] && [ -n "${GEMINI_API_KEY:-}" ]; then
   export DO_INFERENCE_KEY GEMINI_API_KEY
@@ -303,5 +303,5 @@ Commit on your branch:
   git add .sops.yaml platform/secrets/do
   git commit -m "Encrypted secrets"
   git push
-Then: bash scripts/do/42-deploy-platform.sh
+Then, in k8or-platform: bash scripts/do/42-deploy-platform.sh
 EOF

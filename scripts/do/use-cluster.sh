@@ -7,7 +7,7 @@
 _pc_env="${POLYCLAVE_ENV:-$HOME/.polyclave/do.env}"
 _pc_kube="${PC_HOME:-$HOME/.polyclave}/kubeconfig-do"
 if [ ! -f "$_pc_kube" ]; then
-  echo "No $_pc_kube yet. Run: bash scripts/do/30-verify-cluster.sh"
+  echo "No $_pc_kube yet. Run, in k8or-platform: bash scripts/do/30-verify-cluster.sh"
 elif [ ! -f "$_pc_env" ]; then
   echo "No $_pc_env. See scripts/do/README.md."
 else

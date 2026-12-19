@@ -26,7 +26,7 @@ use_cluster
 FAILED=0   # counted by fail() in lib.sh
 WANT_DNS=0; [ "${1:-}" = "--dns" ] && WANT_DNS=1
 D="$PC_DOMAIN"
-LB_NAME="$(python3 -c 'import sys,yaml;print(yaml.safe_load(open(sys.argv[1]))["do"]["loadBalancerName"])' "$REPO_DIR/platform/charts/gateway/values.yaml")"
+LB_NAME="$(python3 -c 'import sys,yaml;print(yaml.safe_load(open(sys.argv[1]))["do"]["loadBalancerName"])' "$PLATFORM_DIR/platform/charts/gateway/values.yaml")"
 IP="$(doctl compute load-balancer list -o json | jq -r --arg n "$LB_NAME" '.[] | select(.name==$n) | .ip')"
 [ -n "$IP" ] && [ "$IP" != "null" ] || die "no load balancer named $LB_NAME with an address"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT

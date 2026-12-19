@@ -18,7 +18,7 @@ need_cmd jq
 load_versions
 load_env
 CHECK=0; [ "${1:-}" = "--check" ] && CHECK=1
-LB_NAME="$(python3 -c 'import sys,yaml;print(yaml.safe_load(open(sys.argv[1]))["do"]["loadBalancerName"])' "$REPO_DIR/platform/charts/gateway/values.yaml")"
+LB_NAME="$(python3 -c 'import sys,yaml;print(yaml.safe_load(open(sys.argv[1]))["do"]["loadBalancerName"])' "$PLATFORM_DIR/platform/charts/gateway/values.yaml")"
 
 say "The Gateway's address (read-only)"
 IP="$(doctl compute load-balancer list -o json | jq -r --arg n "$LB_NAME" '.[] | select(.name==$n) | .ip')"

@@ -17,8 +17,8 @@ need_cmd sops
 need_cmd python3
 load_versions
 load_env
-[ -f "$REPO_DIR/.sops.yaml" ] || die "no .sops.yaml. Run: bash scripts/do/60-setup-sops.sh"
-[ -f "$PC_HOME/age.key" ] || die "no age key at $PC_HOME/age.key. Run: bash scripts/do/60-setup-sops.sh"
+[ -f "$REPO_DIR/.sops.yaml" ] || die "no .sops.yaml. Run, in k8or-platform: bash scripts/do/60-setup-sops.sh"
+[ -f "$PC_HOME/age.key" ] || die "no age key at $PC_HOME/age.key. Run, in k8or-platform: bash scripts/do/60-setup-sops.sh"
 export SOPS_AGE_KEY_FILE="$PC_HOME/age.key"
 
 URL="$(apps_value website.repoURL)"

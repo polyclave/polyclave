@@ -46,7 +46,7 @@ d = json.load(sys.stdin)
 keys = d.get("keys", d) if isinstance(d, dict) else d
 k = next((k for k in keys if isinstance(k, dict) and k.get("key_alias") == os.environ["ALIAS"]), None)
 if not k:
-    print("    FAIL  the council key is not registered: run 82-gateway-keys.sh"); sys.exit(1)
+    print("    FAIL  the council key is not registered: run 82-gateway-keys.sh in k8or-platform"); sys.exit(1)
 print("    ok    council gateway key registered: ${:,.4f} spent of ${} a month, {} models allowed".format(
     float(k.get("spend") or 0), k.get("max_budget"), len(k.get("models") or [])))
 sys.exit(0 if k.get("max_budget") and k.get("models") else 1)' || FAILED=$((FAILED + 1))

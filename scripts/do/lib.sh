@@ -4,8 +4,12 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[1]:-$0}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+# The platform (k8or/k8or-platform) is its own repository, cloned next to this one: Polyclave's
+# scripts read its chart settings and its OpenTofu stack from there. Its own scripts (the cluster,
+# Argo CD, the deploy, the gateway, sign-in, the mirror) run from there too.
+PLATFORM_DIR="${K8OR_PLATFORM:-$(cd "$REPO_DIR/.." && pwd)/k8or-platform}"
 # shellcheck disable=SC2034  # used by the scripts that source this file
-TOFU_DO_DIR="$REPO_DIR/infra/tofu/do"
+TOFU_DO_DIR="$PLATFORM_DIR/infra/tofu/do"
 PC_HOME="${PC_HOME:-$HOME/.polyclave}"
 ENV_FILE="${POLYCLAVE_ENV:-$PC_HOME/do.env}"
 PLAN_DIR="$PC_HOME/plans"
@@ -131,15 +135,15 @@ tofu_version_ok() {
 
 # use_cluster -> point kubectl and helm at the DigitalOcean cluster (needs load_env first)
 use_cluster() {
-  [ -f "$KUBECONFIG_DO" ] || die "no $KUBECONFIG_DO. Run: bash scripts/do/30-verify-cluster.sh"
+  [ -f "$KUBECONFIG_DO" ] || die "no $KUBECONFIG_DO. Run, in k8or-platform: bash scripts/do/30-verify-cluster.sh"
   export KUBECONFIG="$KUBECONFIG_DO"
   kubectl get --raw /readyz >/dev/null 2>&1 || die "cannot reach the cluster with $KUBECONFIG_DO."
 }
 
-# apps_value PATH -> a value from platform/apps/values.yaml by dotted path,
-# for example: apps_value charts.argocd.version   or   apps_value git.repoURL
+# apps_value PATH -> a value from Polyclave's app of apps (deploy/apps/values.yaml) by dotted path,
+# for example: apps_value website.repoURL
 apps_value() {
-  python3 - "$REPO_DIR/platform/apps/values.yaml" "$1" <<'PY'
+  python3 - "$REPO_DIR/deploy/apps/values.yaml" "$1" <<'PY'
 import sys, yaml
 v = yaml.safe_load(open(sys.argv[1]))
 for part in sys.argv[2].split("."):

@@ -3,6 +3,21 @@
 # file as its values. Every value here is what Polyclave runs with today, so nothing in the
 # cluster is renamed or recreated.
 
+# this deployment itself: read by the platform's scripts (k8or-platform scripts/do/lib.sh and
+# scripts/mirror), which find this file through K8OR_DEPLOY in ~/.polyclave/do.env
+deployment:
+  name: polyclave-platform                 # the root Application
+  repoURL: https://github.com/polyclave/polyclave.git
+  mirror:
+    org: polyclave                         # ghcr.io/polyclave/charts and ghcr.io/polyclave/mirror
+    images: mirror/images.txt              # Polyclave's own upstream images
+    charts: deploy/apps/values.yaml        # Polyclave's own chart pins (the chat app)
+    values: platform/values                # its values for those charts
+    localCharts:                           # Polyclave's own charts, rendered to find their images
+      - platform/charts/council
+      - platform/charts/council-web
+      - platform/charts/workspace
+
 cloud: do
 domain: polyclave.com
 chartRegistry: ghcr.io/polyclave/charts

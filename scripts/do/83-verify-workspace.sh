@@ -150,7 +150,7 @@ d = json.load(sys.stdin)
 keys = d.get("keys", d) if isinstance(d, dict) else d
 k = next((k for k in keys if isinstance(k, dict) and k.get("token") == os.environ["KEY_HASH"]), None)
 if not k:
-    print("    FAIL  the workspace key is not registered: run 82-gateway-keys.sh"); sys.exit(1)
+    print("    FAIL  the workspace key is not registered: run 82-gateway-keys.sh in k8or-platform"); sys.exit(1)
 print("    ok    workspace key \"{}\" registered: ${:,.4f} spent of ${} a month, {} models allowed".format(
     k.get("key_alias"), float(k.get("spend") or 0), k.get("max_budget"), len(k.get("models") or [])))
 bad = 0

@@ -108,7 +108,7 @@ EOF
 
   first-password)
     printf '%s  %s  first-password-shown\n' "$(stamp)" "$(whoami)" >> "$RECORD"
-    user="$(python3 -c 'import sys,yaml;print(yaml.safe_load(open(sys.argv[1]))["admin"]["username"])' "$REPO_DIR/platform/charts/identity/values.yaml")"
+    user="$(python3 -c 'import sys,yaml;print(yaml.safe_load(open(sys.argv[1]))["admin"]["username"])' "$PLATFORM_DIR/platform/charts/identity/values.yaml")"
     pw="$(kubectl -n keycloak get secret keycloak-realm -o jsonpath='{.data.admin-first-password}' | base64 -d)"
     cat <<EOF
 
