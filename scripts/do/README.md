@@ -1,9 +1,9 @@
 # Scripts: Polyclave on DigitalOcean
 
-Polyclave runs on the k8or platform ([k8or/k8or-platform](https://github.com/k8or/k8or-platform)). The platform's own scripts (the cluster, Argo CD, the deploy, the encrypted-secrets setup, sign-in checks, the model gateway, the mirror, destroying the cluster) live and run there, in a clone next to this one (`~/github/k8or-platform`). They find Polyclave's deployment through one line in `~/.polyclave/do.env`:
+Polyclave runs on the k8or platform ([k8or/k8or-platform](https://github.com/k8or/k8or-platform)). The platform's own scripts (the cluster, Argo CD, the deploy, the encrypted-secrets setup, sign-in checks, the model gateway, the mirror, destroying the cluster) live and run there, in a clone next to this one (`~/github/k8or-platform`). They find the cluster's settings (which list Polyclave) through one line in `~/.polyclave/do.env`:
 
 ```bash
-K8OR_DEPLOY=~/github/polyclave/deploy/do/platform-values.yaml
+K8OR_DEPLOY=~/github/k8or-cluster/deploy/do/platform-values.yaml
 ```
 
 The scripts here belong to Polyclave itself: its secrets, its apps and their checks. They read the platform's settings from that clone (or from `K8OR_PLATFORM`, if set).
@@ -13,11 +13,11 @@ Every script says on its first line whether it is **READ-ONLY** or **CHANGES** s
 | Script | Kind | What it does |
 | --- | --- | --- |
 | `use-cluster.sh` | READ-ONLY | `source` it to point kubectl in your shell at the cluster |
-| `61-write-secrets.sh` | CHANGES repo files | Phase 3: writes the encrypted secrets in `deploy/do/secrets/` (never prints a value) |
+| `61-write-secrets.sh` | CHANGES repo files | Phase 3: writes the cluster's encrypted secrets in `deploy/do/secrets/` of the cluster's repository (never prints a value) |
 | `62-keycloak-breakglass.sh` | not logged; `rotate` CHANGES Keycloak and a secret file | Phase 3: emergency shell in the Keycloak pod (recorded), password rotation after every use, and `first-password` (READ-ONLY) for a new install. See the platform's [administrator handbook](https://github.com/k8or/k8or-platform/blob/main/docs/admin/README.md) |
 | `64-check-mongo-tls.sh` | READ-ONLY (one short-lived pod) | Phase 5, before deploying the workspace: the managed MongoDB's TLS certificate is trusted, checked from inside the cluster |
 | `66-move-folders-to-library.sh` | CHANGES the library database (reads the council database) | Phase 7.1 step 1, once after deploying the library: copies Phase 7.0's folders, saved briefs and record places into the library, keeping ids; safe to run again; prints counts only |
-| `67-website-repo-key.sh` | CHANGES a key file in `~/.polyclave`, a deploy key on GitHub and a repo file | Phase 7.3: the read-only key Argo CD uses for the private website repository: made once, added to GitHub, and written encrypted to `deploy/do/secrets/` (never prints the key). Run before the deploy on a rebuild |
+| `67-website-repo-key.sh` | CHANGES a key file in `~/.polyclave`, a deploy key on GitHub and a repo file | Phase 7.3: the read-only key Argo CD uses for the private website repository: made once, added to GitHub, and written encrypted to the cluster's `deploy/do/secrets/` (never prints the key). Run before the deploy on a rebuild |
 | `68-website-dns.sh` | CHANGES DigitalOcean DNS (`--check` READ-ONLY) | Phase 7.3: points `<domain>` at the Gateway and removes www's own record so the wildcard answers for it; saves the records first; never touches mail or other names |
 | `83-verify-workspace.sh` | READ-ONLY (costs a fraction of a cent) | Phase 5 exit test: workspace at `chat.<domain>`, Keycloak-only sign-in, private MongoDB over verified TLS, its own gateway key, a person signed in and a conversation saved |
 | `84-verify-council.sh` | READ-ONLY (one test run, about 10 to 20 cents) | Phase 5 exit test for the council: own image, internal only, keys enforced, a full council run (every seat and the clerk) stored as a decision record, and a run from the workspace |

@@ -2,6 +2,23 @@
 
 Every release of the Polyclave platform, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases are numbered as in [`docs/phases/`](docs/phases/README.md): each phase of v0.2 is one release. Each entry links the phase write-up, which has the details, the decisions and the evidence. Author: Raj Mars Marni.
 
+## [v0.2.13] - 2026-12-20
+
+Phase 7.4: the platform becomes its own project, k8or-platform; Polyclave is one application on it. [Write-up](docs/phases/phase-7-4-k8or-platform.md)
+
+### Changed
+- The platform (the cluster stack, the app of apps, the platform's charts, values and scripts, the mirror, and its ADRs 0003 to 0007, 0009 to 0014, 0016, 0019, 0020 and 0025) moved to [k8or/k8or-platform](https://github.com/k8or/k8or-platform) (Apache 2.0, v0.1.0) with its history. Argo CD reads it from there.
+- This repository holds only Polyclave: its app of apps in `deploy/apps`, its charts in `deploy/charts`, the workspace's values in `deploy/values`, its scripts for its secrets, apps and checks.
+- The cluster's settings and encrypted secrets live with the cluster, in a private repository of its own that lists Polyclave as one application; Polyclave's secret scripts (61, 62, 67) write there.
+- Polyclave's own images (the workspace and the base image of its services) have their own mirror list, mirrored with the platform's.
+- Missing values files stop a sync instead of falling back to a chart's defaults; every volume's disk is retained and Argo CD never prunes a volume claim.
+
+### Added
+- `docs/deploy-polyclave.md`: Polyclave's own steps on the platform.
+
+### Removed
+- Everything now in k8or-platform, including the platform's deploy guide, administrator handbook and ADRs (their history is there).
+
 ## [v0.2.12] - 2026-12-18
 
 Phase 7.3: the public website on the platform, and signing out. [Write-up](docs/phases/phase-7-3-website.md) · [ADR 0025](adr/0025-public-website-on-the-platform.md)

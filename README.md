@@ -18,7 +18,7 @@ Polyclave is an application. It runs on the k8or platform ([k8or/k8or-platform](
 | Council role presets (red team, regulatory, economics, architecture, market) | implemented | [`compose/librechat.yaml`](compose/librechat.yaml) |
 | Domain Pack template | concept | [`packs/_template/`](packs/_template/) |
 | The platform it runs on (v0.2, Phases 1 to 4, 6.2, 6.3 and 7.3): the cluster on DigitalOcean, Argo CD, the HTTPS entry point, secrets and sign-in, the cluster console, the model gateway, the public pages, the website's place on the platform | lab-tested | [k8or/k8or-platform](https://github.com/k8or/k8or-platform) |
-| Polyclave's deployment (v0.2.13, Phase 7.4): the settings the platform runs Polyclave with, its encrypted secrets, its own app of apps | implemented | [`deploy/`](deploy/), [`docs/deploy-polyclave.md`](docs/deploy-polyclave.md) |
+| Polyclave on the k8or platform (v0.2.13, Phase 7.4): an application of its own, its app of apps listed in the cluster's settings, which live with the cluster | implemented | [`deploy/`](deploy/), [`docs/deploy-polyclave.md`](docs/deploy-polyclave.md), [write-up](docs/phases/phase-7-4-k8or-platform.md) |
 | Research workspace (v0.2, Phase 5): LibreChat at `chat.<domain>`, Keycloak-only sign-in for the role `workspace-user`, the gateway as its only model endpoint, managed MongoDB | implemented | [`deploy/values/librechat.yaml`](deploy/values/librechat.yaml), [`deploy/charts/workspace/`](deploy/charts/workspace/), [ADR 0015](adr/0015-workspace.md) |
 | Council service (v0.2, Phase 5): one brief to all seven seats in their roles, the clerk's summary, decision records; internal only | implemented | [`apps/council/`](apps/council/), [`deploy/charts/council/`](deploy/charts/council/), [ADR 0017](adr/0017-council-service.md) |
 | Council front end (v0.2, Phase 6.1): `council.<domain>`: convene the council, watch the seats answer, decision records with verdict, stances and steps | implemented | [`apps/council-web/`](apps/council-web/), [`deploy/charts/council-web/`](deploy/charts/council-web/), [ADR 0018](adr/0018-council-front-end.md) |
@@ -46,7 +46,7 @@ You bring your own API keys: Anthropic, OpenAI, Google, and optionally OpenRoute
 
 ## Deploy on Kubernetes (DigitalOcean)
 
-Clone this repository and [k8or/k8or-platform](https://github.com/k8or/k8or-platform) side by side, build the platform with its guide, and point it at Polyclave's settings file ([`deploy/do/platform-values.yaml`](deploy/do/platform-values.yaml)). The steps that are Polyclave's own (its secrets, the website's key and address, its checks) are in [`docs/deploy-polyclave.md`](docs/deploy-polyclave.md).
+Clone this repository and [k8or/k8or-platform](https://github.com/k8or/k8or-platform) side by side and build the platform with its guide. The cluster's own settings (which applications it runs, its domain and its encrypted secrets) live in a repository of the cluster's, and list Polyclave as one of its applications: `deploy/apps` here. The steps that are Polyclave's own (its secrets, the website's key and address, its checks) are in [`docs/deploy-polyclave.md`](docs/deploy-polyclave.md).
 
 ## How Polyclave is organized
 
@@ -64,7 +64,6 @@ polyclave/
 ├── compose/            # single-machine setup (v0.1)
 ├── apps/               # our own apps: the council, library and catalog services and the front end (tests, images built by CI)
 ├── deploy/             # how the platform runs Polyclave
-│   ├── do/             #   the deployment's settings (platform-values.yaml) and its encrypted secrets
 │   ├── apps/           #   Polyclave's app of apps: one Argo CD Application per part
 │   ├── charts/         #   Polyclave's own charts
 │   └── values/         #   values for the upstream charts Polyclave uses (the chat app)

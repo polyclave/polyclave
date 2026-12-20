@@ -44,7 +44,7 @@ jobs:
           ./kubeconform -summary -strict -kubernetes-version 1.36.0 \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-            rendered/*.yaml deploy/do/secrets/*.yaml
+            rendered/*.yaml
       - name: every secret in Git is encrypted
         run: |
           for f in deploy/*/secrets/*.sops.yaml; do

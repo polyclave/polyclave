@@ -18,31 +18,31 @@ git clone https://github.com/k8or/k8or-platform.git
 
 Polyclave's scripts read the platform's settings from `~/github/k8or-platform` (or from `K8OR_PLATFORM`, if you keep it elsewhere).
 
-## 2. Name Polyclave's deployment for the platform
+## 2. The cluster's settings
 
-Write `~/.polyclave/do.env` as the platform's guide says (copy `k8or-platform/scripts/do/do.env.example`), and set:
+The cluster keeps its own settings in a repository of its own, next to the others (`~/github/k8or-cluster` for the k8or cluster): `deploy/do/platform-values.yaml` (the domain, the chart registry, where the encrypted secrets are, and the applications it runs, Polyclave's app of apps `deploy/apps` among them) and `deploy/do/secrets/`. For your own cluster, start from k8or-platform's [`examples/deploy-values.yaml`](https://github.com/k8or/k8or-platform/blob/main/examples/deploy-values.yaml) and list Polyclave as an application.
+
+Write `~/.polyclave/do.env` as the platform's guide says (copy `k8or-platform/scripts/do/do.env.example`), and name that settings file:
 
 ```bash
-K8OR_DEPLOY=~/github/polyclave/deploy/do/platform-values.yaml
+K8OR_DEPLOY=~/github/k8or-cluster/deploy/do/platform-values.yaml
 ```
-
-That file is Polyclave's deployment: the domain, the chart registry, where its encrypted secrets live, its app of apps, and its own charts and images for the mirror. Change the domain there (and in `deploy/apps/values.yaml`) to run your own copy.
 
 ## 3. Build the platform
 
-Follow the platform's guide from the top, in `~/github/k8or-platform`: check, the state bucket, the cluster, Argo CD, the DNS secret, the mirror (it copies Polyclave's own charts and images too), and the encryption key (`60-setup-sops.sh`, which writes `.sops.yaml` here, in Polyclave). Stop before the deploy (`42-deploy-platform.sh`): Polyclave's secrets come first.
+Follow the platform's guide from the top, in `~/github/k8or-platform`: check, the state bucket, the cluster, Argo CD, the DNS secret, the mirror (it copies Polyclave's own charts and images too), and the encryption key (`60-setup-sops.sh`, which writes `.sops.yaml` in the cluster's repository). Stop before the deploy (`42-deploy-platform.sh`): Polyclave's secrets come first.
 
 ## 4. Polyclave's secrets
 
 From `~/github/polyclave`:
 
 ```bash
-bash scripts/do/61-write-secrets.sh           # CHANGES repo files: the encrypted secrets in deploy/do/secrets/
+bash scripts/do/61-write-secrets.sh           # CHANGES files in the cluster's repository: the encrypted secrets
 bash scripts/do/67-website-repo-key.sh        # CHANGES: the website repository's read-only deploy key, and its encrypted secret
-git add deploy/do/secrets .sops.yaml && git commit -m "Encrypted secrets" && git push
+cd ~/github/k8or-cluster && git add deploy/do/secrets .sops.yaml && git commit -m "Encrypted secrets" && git push
 ```
 
-`61` writes every secret the platform and Polyclave need, encrypted for your age key; nothing in Git is in plain text, and the private key never leaves this server.
+`61` writes every secret the platform and Polyclave need into the cluster's repository, encrypted for your age key; nothing in Git is in plain text, and the private key never leaves this server.
 
 ## 5. The apps' images
 
@@ -59,7 +59,7 @@ bash scripts/do/82-gateway-keys.sh            # CHANGES the gateway: each app's 
 bash scripts/do/62-keycloak-breakglass.sh first-password   # (in ~/github/polyclave) READ-ONLY: your one-time first password
 ```
 
-`42` deploys the platform from the branch k8or-platform is on, and Polyclave from the branch this repository is on. The website's address is set by `bash scripts/do/68-website-dns.sh` (in Polyclave; `--check` is read-only).
+`42` deploys the platform from the branch k8or-platform is on, and the applications from the branches the cluster's settings name (Polyclave's `revision`). The website's address is set by `bash scripts/do/68-website-dns.sh` (in Polyclave; `--check` is read-only).
 
 ## 7. Check every part
 
@@ -83,9 +83,9 @@ The platform's own checks (`50`, `70`, `81`) run from `~/github/k8or-platform`.
 
 ## Changing something
 
-1. A branch in each repository you change (the same name in both keeps it simple).
-2. `42-deploy-platform.sh` from k8or-platform: it deploys both branches. Run the checks.
+1. A branch in each repository you change (the same name in each keeps it simple).
+2. For Polyclave on a branch: set its `revision` in the cluster's settings to that branch. For the platform: check out its branch in `~/github/k8or-platform`. Then `42-deploy-platform.sh` from k8or-platform, and the checks.
 3. A pull request in each repository; merge from the command line (`gh pr merge`).
-4. Both repositories back on `main`, `42-deploy-platform.sh` again.
+4. Back to `main` everywhere (Polyclave's `revision` too), `42-deploy-platform.sh` again.
 
 What each phase built, and how it was tested: [`docs/phases/`](phases/README.md).

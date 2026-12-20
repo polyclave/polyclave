@@ -1,6 +1,6 @@
 # Polyclave's applications on the k8or platform (Phase 7.4). The platform's root Application renders
 # this chart as the application "polyclave" and passes the deployment's settings (revision, cloud,
-# domain, registry) from deploy/do/platform-values.yaml.
+# domain, registry) from the cluster's settings, where this app of apps is listed.
 
 git:
   repoURL: https://github.com/polyclave/polyclave.git   # this repository: Polyclave's charts and values

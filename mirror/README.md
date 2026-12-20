@@ -9,7 +9,7 @@ The platform's mirror scripts copy and check the platform's charts and images to
 | Helm charts (the chat app) | [`deploy/apps/values.yaml`](../deploy/apps/values.yaml) (`charts:`) | `ghcr.io/polyclave/charts/<chart>:<version>` |
 | Container images | [`images.txt`](images.txt) | `ghcr.io/polyclave/mirror/<path without the registry>:<tag>` |
 
-The platform finds them through `deployment.mirror` in [`deploy/do/platform-values.yaml`](../deploy/do/platform-values.yaml). From the platform's clone:
+The platform finds them through `deployment.mirror` in the cluster's settings, which point at this clone. From the platform's clone:
 
 ```bash
 cd ~/github/k8or-platform
