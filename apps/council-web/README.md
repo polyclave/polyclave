@@ -31,4 +31,4 @@ The web app people use to convene the council and read its decision records, at 
 | `Dockerfile` | Image `ghcr.io/polyclave/council-web:<VERSION>`, from our mirrored Python image, non-root |
 | `VERSION` | Bump it to publish a new image; CI never overwrites a published version |
 
-Deployment: `platform/charts/council-web`. Settings come from the environment: `PUBLIC_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `THEME_URL`, `COUNCIL_URL`, `LIBRARY_URL`, `CATALOG_URL`, `REQUIRED_ROLE`, `SESSION_HOURS`; secrets from `council-web-env`: `OIDC_CLIENT_SECRET`, `SESSION_SECRET`, `COUNCIL_API_KEY`, `LIBRARY_API_KEY`, `CATALOG_API_KEY`.
+Deployment: `deploy/charts/council-web`. Settings come from the environment: `PUBLIC_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `THEME_URL`, `COUNCIL_URL`, `LIBRARY_URL`, `CATALOG_URL`, `REQUIRED_ROLE`, `SESSION_HOURS`; secrets from `council-web-env`: `OIDC_CLIENT_SECRET`, `SESSION_SECRET`, `COUNCIL_API_KEY`, `LIBRARY_API_KEY`, `CATALOG_API_KEY`.

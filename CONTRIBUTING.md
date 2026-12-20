@@ -3,7 +3,7 @@
 Contributions are welcome: Domain Pack examples, workflow templates, MCP tool servers, and test results from your own labs.
 
 1. Open an issue first for anything larger than a small fix.
-2. Follow the [module format](modules/README.md) and script conventions.
+2. Follow the script conventions (the platform's module format is in [k8or-platform `modules/`](https://github.com/k8or/k8or-platform/tree/main/modules)).
 3. Pin every version in `versions.lock`.
 4. Pull requests run the same lint checks as our own changes.
 5. Never commit secrets, keys or confidential pack content.

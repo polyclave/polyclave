@@ -1,52 +1,13 @@
-# Container images Polyclave runs, copied into our registry by scripts/mirror/mirror-artifacts.sh.
-# One upstream image per line. Its copy is ghcr.io/polyclave/mirror/<path without the registry>,
-# for example quay.io/argoproj/argocd:v3.6.6 -> ghcr.io/polyclave/mirror/argoproj/argocd:v3.6.6
-# Change on a branch together with the chart version in platform/apps/values.yaml;
-# scripts/mirror/check-images.sh confirms every image the charts use is listed here.
+# Polyclave's own container images, besides the platform's (k8or-platform mirror/images.txt).
+# Copied into our registry with the platform's mirror scripts, which read this list through
+# deployment.mirror.images in deploy/do/platform-values.yaml:
+#   cd ~/github/k8or-platform && bash scripts/mirror/mirror-artifacts.sh
+# One upstream image per line. Its copy is ghcr.io/polyclave/mirror/<path without the registry>.
+# Change on a branch together with the chart version in deploy/apps/values.yaml;
+# the platform's scripts/mirror/check-images.sh confirms every image the charts use is listed.
 
-# Argo CD (chart argo-cd 10.20.9)
-quay.io/argoproj/argocd:v3.6.6
-ecr-public.aws.com/docker/library/redis:8.6.4-alpine
-
-# Envoy Gateway (chart gateway-helm v1.10.1)
-docker.io/envoyproxy/gateway:v1.10.1
-docker.io/envoyproxy/envoy:distroless-v1.40.2
-docker.io/envoyproxy/ratelimit:a7a61514          # only runs if rate limiting is turned on; mirrored so the chart never points upstream
-
-# cert-manager (chart v1.21.3)
-quay.io/jetstack/cert-manager-controller:v1.21.3
-quay.io/jetstack/cert-manager-webhook:v1.21.3
-quay.io/jetstack/cert-manager-cainjector:v1.21.3
-quay.io/jetstack/cert-manager-acmesolver:v1.21.3
-quay.io/jetstack/cert-manager-startupapicheck:v1.21.3
-
-# external-dns (chart 1.20.0; held there for built-in DigitalOcean DNS, see ADR 0010)
-registry.k8s.io/external-dns/external-dns:v0.20.0
-
-# sops-secrets-operator (chart 0.30.2)
-quay.io/isindir/sops-secrets-operator:0.22.5
-
-# Keycloak operator and Keycloak (vendored manifests platform/vendor/keycloak-operator, 26.8.2)
-quay.io/keycloak/keycloak-operator:26.8.2
-quay.io/keycloak/keycloak:26.8.2
-
-# Headlamp, the cluster console at kube.<domain>
-ghcr.io/headlamp-k8s/headlamp:v0.46.0
-
-# LiteLLM, the model gateway (Phase 4)
-ghcr.io/berriai/litellm:v1.113.4
-
-# LibreChat, the research workspace at chat.<domain> (chart librechat 3.2.4, Phase 5)
+# LibreChat, the research workspace at chat.<domain> (chart librechat 3.2.4)
 registry.librechat.ai/librechat-ai/librechat:v0.8.9
-
-# keycloak-config-cli: applies the polyclave realm from Git (platform/charts/identity)
-quay.io/adorsys/keycloak-config-cli:6.6.0-26.8.1
-
-# psql, used once by scripts/do/63-grant-db-access.sh to grant app users their database rights
-docker.io/library/postgres:17-alpine
 
 # Base image of our own services (apps/council, apps/library, apps/catalog and apps/council-web Dockerfiles); used at build time only
 docker.io/library/python:3.13-slim
-
-# Phase 2 test page (platform/charts/hello)
-docker.io/nginxinc/nginx-unprivileged:stable-alpine

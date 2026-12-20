@@ -12,7 +12,7 @@ To the workspace (LibreChat) it looks like one OpenAI-compatible model, `council
 | `Dockerfile` | Image `ghcr.io/polyclave/council:<VERSION>`, built from our mirrored Python image, non-root |
 | `VERSION` | The image version. Bump it to publish a new image: CI never overwrites a published version |
 
-The seats, their roles and the clerk's instructions are configuration, not code: `platform/charts/council/files/council.yaml`. The deployment is `platform/charts/council`; the decision is [ADR 0017](../../adr/0017-council-service.md).
+The seats, their roles and the clerk's instructions are configuration, not code: `deploy/charts/council/files/council.yaml`. The deployment is `deploy/charts/council`; the decision is [ADR 0017](../../adr/0017-council-service.md).
 
 ## How a run works
 
@@ -86,4 +86,4 @@ In every scenario the clerk sums up and the record's data gains `points`: the te
 
 ## Privacy
 
-Prompt and answer text never reaches the logs: only run ids, counts, costs and timings. The decision record is the one place a run is kept, in the platform's own database on the private network. Which seats may see confidential material is decided per provider in [ADR 0016](../../adr/0016-provider-data-terms.md).
+Prompt and answer text never reaches the logs: only run ids, counts, costs and timings. The decision record is the one place a run is kept, in the platform's own database on the private network. Which seats may see confidential material is decided per provider in [k8or-platform ADR 0016](https://github.com/k8or/k8or-platform/blob/main/adr/0016-provider-data-terms.md).

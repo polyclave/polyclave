@@ -4,7 +4,7 @@
 # 1. Makes an SSH key for it once: ~/.polyclave/website-deploy-key (chmod 600). Kept on later runs.
 # 2. Adds its public half to the website repository on GitHub as a read-only deploy key,
 #    unless that key is already there.
-# 3. Writes platform/secrets/do/argocd-repo-website.sops.yaml (encrypted), the repository secret
+# 3. Writes deploy/do/secrets/argocd-repo-website.sops.yaml (encrypted), the repository secret
 #    Argo CD reads; sops-secrets-operator decrypts it in the cluster. Rewritten only when it changes.
 # Never prints the private key. Safe to run again: a second run changes nothing.
 # To replace the key on purpose: remove the deploy key on GitHub and the two key files, then run again.
@@ -17,17 +17,18 @@ need_cmd sops
 need_cmd python3
 load_versions
 load_env
-[ -f "$REPO_DIR/.sops.yaml" ] || die "no .sops.yaml. Run: bash scripts/do/60-setup-sops.sh"
-[ -f "$PC_HOME/age.key" ] || die "no age key at $PC_HOME/age.key. Run: bash scripts/do/60-setup-sops.sh"
+need_cluster
+[ -f "$CLUSTER_DIR/.sops.yaml" ] || die "no .sops.yaml. Run, in k8or-platform: bash scripts/do/60-setup-sops.sh"
+[ -f "$PC_HOME/age.key" ] || die "no age key at $PC_HOME/age.key. Run, in k8or-platform: bash scripts/do/60-setup-sops.sh"
 export SOPS_AGE_KEY_FILE="$PC_HOME/age.key"
 
 URL="$(apps_value website.repoURL)"
 case "$URL" in
   git@github.com:*.git) REPO="${URL#git@github.com:}"; REPO="${REPO%.git}" ;;
-  *) die "website.repoURL in platform/apps/values.yaml must look like git@github.com:<owner>/<name>.git (it is $URL)" ;;
+  *) die "website.repoURL in deploy/apps/values.yaml must look like git@github.com:<owner>/<name>.git (it is $URL)" ;;
 esac
 KEY="$PC_HOME/website-deploy-key"
-OUT="platform/secrets/do/argocd-repo-website.sops.yaml"
+OUT="deploy/do/secrets/argocd-repo-website.sops.yaml"
 TITLE="argocd (read-only)"
 
 say "Checking (read-only)"
@@ -68,7 +69,7 @@ gh api "repos/$REPO/keys" --paginate -q '.[] | select(.read_only == false) | .ti
   && warn "$REPO has a deploy key with write access; Argo CD needs only read"
 
 say "The repository secret for Argo CD"
-cd "$REPO_DIR"
+cd "$CLUSTER_DIR"
 KEY="$KEY" URL="$URL" OUT="$OUT" python3 - <<'PY'
 import os, subprocess, sys, tempfile, yaml
 out, url = os.environ["OUT"], os.environ["URL"]
@@ -108,4 +109,4 @@ print(f"    ok    {out} fully encrypted")
 PY
 
 echo
-echo "Website repository key: done. Commit $OUT on your branch, then deploy."
+echo "Website repository key: done. Commit $OUT in $(basename "$CLUSTER_DIR"), then deploy."

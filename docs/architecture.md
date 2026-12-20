@@ -37,11 +37,11 @@ Phase 7.0's folders moved from the council database to the library with `scripts
 | `council` | runs, seats, the clerk, decision records | `council` | `council.council.svc:8000` | `COUNCIL_API_KEY` |
 | `library` | folders and their rules, where records sit, tags, archive, saved briefs, saved councils, each person's look (density and theme) | `library` | `library.library.svc:8000` | `LIBRARY_API_KEY` |
 | `catalog` | the models a council can use, prices, what each provider keeps (read from the gateway), typical answers, estimates, the month's budget | `catalog` | `catalog.catalog.svc:8000` | `CATALOG_API_KEY` |
-| model gateway | every model call, app keys, monthly budgets; the one place for models and prices (`platform/charts/models/values.yaml`) | `litellm` | `litellm.models.svc:4000` | per-app gateway keys |
+| model gateway | every model call, app keys, monthly budgets; the one place for models and prices (`platform/charts/models/values.yaml` in k8or-platform) | `litellm` | `litellm.models.svc:4000` | per-app gateway keys |
 | Keycloak | people, groups, sign-in | `keycloak` | `auth.<domain>` (public; master realm never) | n/a |
 | `website` | the public website's pages; no business logic, no data | none | `<domain>` (public); `www.<domain>` sends there | n/a |
 
-The website's pages are not in this repository: they live in the private repository `polyclave/polyclave-website`, which Argo CD reads with a read-only deploy key and deploys on every change to its main branch ([ADR 0025](../adr/0025-public-website-on-the-platform.md)).
+The website's pages are not in this repository: they live in the private repository `polyclave/polyclave-website`, which Argo CD reads with a read-only deploy key and deploys on every change to its main branch ([k8or-platform ADR 0025](https://github.com/k8or/k8or-platform/blob/main/adr/0025-public-website-on-the-platform.md)).
 
 Each database has its own user, granted rights on that database only (`scripts/do/63-grant-db-access.sh`). Keys and database addresses are in encrypted secrets written by `scripts/do/61-write-secrets.sh`.
 

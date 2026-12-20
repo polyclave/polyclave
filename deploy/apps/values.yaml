@@ -1,0 +1,25 @@
+# Polyclave's applications on the k8or platform (Phase 7.4). The platform's root Application renders
+# this chart as the application "polyclave" and passes the deployment's settings (revision, cloud,
+# domain, registry) from the cluster's settings, where this app of apps is listed.
+
+git:
+  repoURL: https://github.com/polyclave/polyclave.git   # this repository: Polyclave's charts and values
+  revision: main            # set by the deployment to the branch being deployed
+
+cloud: do
+domain: polyclave.com
+chartRegistry: ghcr.io/polyclave/charts
+
+# The public website at <domain> (Phase 7.3, ADR 0025): pages in a private repository,
+# read by Argo CD over SSH with a read-only deploy key; main is what is live.
+website:
+  repoURL: git@github.com:polyclave/polyclave-website.git
+  revision: main
+  namespace: website        # the only namespace the Gateway lets use <domain> itself
+
+charts:
+  librechat:
+    chart: librechat
+    version: 3.2.4            # LibreChat v0.8.9, the research workspace at chat.<domain> (Phase 5)
+    upstream: oci://ghcr.io/librechat-ai/librechat-chart/librechat
+    namespace: librechat
