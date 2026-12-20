@@ -17,7 +17,8 @@ need_cmd sops
 need_cmd python3
 load_versions
 load_env
-[ -f "$REPO_DIR/.sops.yaml" ] || die "no .sops.yaml. Run, in k8or-platform: bash scripts/do/60-setup-sops.sh"
+need_cluster
+[ -f "$CLUSTER_DIR/.sops.yaml" ] || die "no .sops.yaml. Run, in k8or-platform: bash scripts/do/60-setup-sops.sh"
 [ -f "$PC_HOME/age.key" ] || die "no age key at $PC_HOME/age.key. Run, in k8or-platform: bash scripts/do/60-setup-sops.sh"
 export SOPS_AGE_KEY_FILE="$PC_HOME/age.key"
 
@@ -68,7 +69,7 @@ gh api "repos/$REPO/keys" --paginate -q '.[] | select(.read_only == false) | .ti
   && warn "$REPO has a deploy key with write access; Argo CD needs only read"
 
 say "The repository secret for Argo CD"
-cd "$REPO_DIR"
+cd "$CLUSTER_DIR"
 KEY="$KEY" URL="$URL" OUT="$OUT" python3 - <<'PY'
 import os, subprocess, sys, tempfile, yaml
 out, url = os.environ["OUT"], os.environ["URL"]
@@ -108,4 +109,4 @@ print(f"    ok    {out} fully encrypted")
 PY
 
 echo
-echo "Website repository key: done. Commit $OUT on your branch, then deploy."
+echo "Website repository key: done. Commit $OUT in $(basename "$CLUSTER_DIR"), then deploy."

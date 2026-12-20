@@ -72,10 +72,11 @@ HELP
     ;;
 
   rotate)
+    need_cluster
     cat <<'EOF'
 
 This will CHANGE:
-  - deploy/do/secrets/keycloak.sops.yaml: a new bootstrap admin password (encrypted)
+  - deploy/do/secrets/keycloak.sops.yaml in k8or-cluster: a new bootstrap admin password (encrypted)
   - Keycloak: the master realm admin's password, set to that new value now
 Then you commit and push, so the cluster secret (used by keycloak-config-cli) matches.
 EOF
@@ -83,7 +84,7 @@ EOF
     OLD_USER="$(kc_user)"
     OLD_PASS="$(kc_pass)"
     AUTO_APPROVE=1 ROTATE=keycloak-bootstrap-admin.password bash "$SCRIPT_DIR/61-write-secrets.sh" >/dev/null
-    NEW="$(sops --decrypt "$REPO_DIR/deploy/do/secrets/keycloak.sops.yaml" | python3 -c '
+    NEW="$(sops --decrypt "$CLUSTER_DIR/deploy/do/secrets/keycloak.sops.yaml" | python3 -c '
 import sys, yaml
 doc = yaml.safe_load(sys.stdin)
 t = next(t for t in doc["spec"]["secretTemplates"] if t["name"] == "keycloak-bootstrap-admin")
@@ -94,12 +95,13 @@ print(t["stringData"]["password"])')"
       /opt/keycloak/bin/kcadm.sh config credentials --config "$cfg" --server http://localhost:8080 \
         --realm master --user "$KC_U" --password "$KC_P" >/dev/null &&
       /opt/keycloak/bin/kcadm.sh set-password --config "$cfg" -r master --username "$KC_U" --new-password "$KC_NEW"' \
-      || die "Keycloak did not accept the change. Undo the file change with: git checkout deploy/do/secrets/keycloak.sops.yaml"
+      || die "Keycloak did not accept the change. Undo the file change with: git -C $CLUSTER_DIR checkout deploy/do/secrets/keycloak.sops.yaml"
     printf '%s  %s  rotated-bootstrap-password\n' "$(stamp)" "$(whoami)" >> "$RECORD"
     ok "new bootstrap admin password set in Keycloak and written to the repo (encrypted)"
     cat <<'EOF'
 
-Now commit and push it on your current branch:
+Now commit and push it in the cluster's repository (k8or-cluster):
+  cd ~/github/k8or-cluster
   git add deploy/do/secrets/keycloak.sops.yaml
   git commit -m "Rotate Keycloak bootstrap admin password"
   git push

@@ -82,6 +82,18 @@ load_env() {
   export AWS_SECRET_ACCESS_KEY="$SPACES_SECRET_ACCESS_KEY"
   export PC_REGION PC_DOMAIN PC_CLUSTER_SSO CLUSTER_NAME PG_NAME MONGO_NAME
   mkdir -p "$PLAN_DIR"
+  # The cluster Polyclave runs on keeps its settings and encrypted secrets in its own repository
+  # (k8or/k8or-cluster), named by K8OR_DEPLOY in do.env: CLUSTER_DIR is that repository here.
+  if [ -n "${K8OR_DEPLOY:-}" ]; then
+    CLUSTER_DIR="$(git -C "$(dirname "${K8OR_DEPLOY/#\~/$HOME}")" rev-parse --show-toplevel 2>/dev/null)" \
+      || die "K8OR_DEPLOY in $ENV_FILE: ${K8OR_DEPLOY} is not inside a Git repository"
+    export CLUSTER_DIR
+  fi
+}
+
+# need_cluster -> dies unless the cluster's repository is known (K8OR_DEPLOY in do.env)
+need_cluster() {
+  [ -n "${CLUSTER_DIR:-}" ] || die "K8OR_DEPLOY is not set in $ENV_FILE: the cluster's settings file (in k8or-cluster)"
 }
 
 # Every -var the cluster stack needs, in one place. Usage: tofu ... plan "${TOFU_VARS[@]}"
